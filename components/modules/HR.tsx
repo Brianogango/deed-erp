@@ -24,7 +24,7 @@ import { SecondaryActionMenu } from '@/components/erp'
 import { type Employee } from '@/lib/store'
 import { Fa } from '@/components/icons'
 import EmployeeLifecyclePanel from './hr/HREmployeeLifecycle'
-import HROrgChart from './hr/HROrgChart'
+import HRPositionsChart from './hr/HRPositionsChart'
 import HREmployeeProfile, { avatarColor } from './hr/HREmployeeProfile'
 import { employeeSetup, type EmployeeSetup } from '@/lib/hr/employee-setup'
 import { documentExpiry } from '@/lib/hr/document-status'
@@ -555,7 +555,7 @@ function HRContent() {
       </header>
       {canManageHR && activeGroup.tabs.length > 1 && (
         <nav className="hrh-sub" aria-label={`${activeGroup.label} sections`}>
-          {activeGroup.tabs.filter(t => t.id !== 'org_chart' || tab === 'org_chart').map(t => (
+          {activeGroup.tabs.map(t => (
             <button key={t.id} type="button" aria-current={tab === t.id ? 'page' : undefined} onClick={() => { setViewEmpId(null); setTab(t.id) }}>{t.label}</button>
           ))}
         </nav>
@@ -679,7 +679,7 @@ function HRContent() {
         ) : tab === 'recruitment' && canManageHR ? (
           <HRRecruitmentTab />
         ) : tab === 'org_chart' && canManageHR ? (
-          <HROrgChart canManage={canManageHR} />
+          <HRPositionsChart canManage={canManageHR} showToast={showToast} />
         ) : tab === 'training' && canManageHR ? (
           <HRTrainingTab />
         ) : tab === 'documents' && canManageHR ? (
