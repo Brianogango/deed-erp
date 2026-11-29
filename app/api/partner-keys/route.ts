@@ -3,6 +3,7 @@ import prisma from '@/lib/prisma'
 import { withApiErrorHandling, requirePermission } from '@/lib/auth/api'
 import { writeFinancialAudit } from '@/lib/finance-audit'
 import { generatePartnerApiKey } from '@/lib/partner-api'
+import { readKeyScopes } from '@/lib/commerce/keys.server'
 
 const toClient = (k: {
   id: string; name: string; prefix: string; isActive: boolean
@@ -20,8 +21,8 @@ const toClient = (k: {
 export async function GET() {
   return withApiErrorHandling(async () => {
     await requirePermission('admin.partner_keys')
-    const keys = await prisma.partnerApiKey.findMany({ orderBy: { createdAt: 'desc' } })
-    return NextResponse.json({ items: keys.map(toClient) })
+    const [keys, scopes] = await Promise.all([prisma.partnerApiKey.findMany({ orderBy: { createdAt: 'desc' } }), readKeyScopes()])
+    return NextResponse.json({ items: keys.map(k => ({ ...toClient(k), scopes: scopes[k.id] ?? [] })) })
   })
 }
 

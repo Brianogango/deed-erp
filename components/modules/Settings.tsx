@@ -20,10 +20,11 @@ import { formatModuleLabel, formatRoleLabel } from '@/lib/auth/access'
 import { Fa } from '@/components/icons'
 import {
   faBuilding, faUsers, faBriefcase, faBoxesStacked, faCartShopping,
-  faScrewdriverWrench, faLandmark, faUserGroup, faCashRegister, faShieldHalved,
+  faScrewdriverWrench, faLandmark, faUserGroup, faCashRegister, faShieldHalved, faStore,
   faPlus, faCheck, faUpload, faBullseye, faChevronRight, faCog, faKey, faEnvelope, faBell,
 } from '@fortawesome/free-solid-svg-icons'
 import PartnerApiKeys from './settings/PartnerApiKeys'
+import StoreMenuSettings from './settings/StoreMenuSettings'
 import SecuritySettingsDashboard from './settings/SecuritySettingsDashboard'
 import NotificationOperationsPanel from './settings/NotificationOperationsPanel'
 import {
@@ -44,7 +45,7 @@ import { resolveBankMpesa } from '@/lib/document-payment-details'
 type Section =
   | 'general' | 'document_layout' | 'banks' | 'access' | 'email'
   | 'crm' | 'sales' | 'inventory' | 'purchase' | 'repair'
-  | 'accounting' | 'hr_config' | 'pos' | 'notifications' | 'security' | 'partner_api' | 'data_cutover' | 'audit'
+  | 'accounting' | 'hr_config' | 'pos' | 'notifications' | 'security' | 'partner_api' | 'store_menu' | 'data_cutover' | 'audit'
 
 type UserFormState = {
   id: string; employeeId: string; username: string; name: string; role: string
@@ -544,6 +545,7 @@ export default function Settings() {
     { id: 'accounting', label: 'Accounting',    icon: faLandmark,        group: 'Modules' },
     { id: 'hr_config',  label: 'HR',            icon: faUserGroup,       group: 'Modules' },
     { id: 'pos',        label: 'Point of Sale', icon: faCashRegister,    group: 'Modules' },
+    ...(userCan(currentUser, 'admin.partner_keys') ? [{ id: 'store_menu' as Section, label: 'Online store', icon: faStore, group: 'Modules' }] : []),
     ...(canManageNotifications ? [{ id: 'notifications' as Section, label: 'Notifications', icon: faBell, group: 'System' }] : []),
     { id: 'security',   label: 'Security',      icon: faShieldHalved, group: 'System' },
     ...(canReadAudit ? [{ id: 'audit' as Section, label: 'Audit Log', icon: faShieldHalved, group: 'System' }] : []),
@@ -1427,6 +1429,7 @@ export default function Settings() {
 
           {/* ════ PARTNER API ════ */}
           {section === 'partner_api' && userCan(currentUser, 'admin.partner_keys') && <PartnerApiKeys />}
+          {section === 'store_menu' && userCan(currentUser, 'admin.partner_keys') && <StoreMenuSettings />}
           {section === 'audit' && canReadAudit && <AuditLogPanel areas={auditAreas} />}
 
           {/* ════ DATA CUTOVER ════ */}
