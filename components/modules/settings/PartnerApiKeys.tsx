@@ -18,6 +18,8 @@ interface PartnerKey {
   createdAt: string
   lastUsedAt: string | null
   revokedAt: string | null
+  /** `commerce` = Deed's own online store: retail prices, stock per location, unit passports. */
+  scopes?: string[]
 }
 
 function SectionCard({ title, action, children }: { title: string; action?: React.ReactNode; children: React.ReactNode }) {
@@ -115,6 +117,20 @@ export default function PartnerApiKeys() {
     }
   }
 
+  const setStoreAccess = async (target: PartnerKey, on: boolean) => {
+    try {
+      const res = await fetch(`/api/partner-keys/${target.id}/scopes`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scopes: on ? ['commerce'] : [] }),
+      })
+      if (!res.ok) throw new Error(`Server error (${res.status})`)
+      showToast(on ? `${target.name} can now read the store catalogue` : `Store catalogue access removed for ${target.name}`)
+      refresh()
+    } catch (err) {
+      showToast(`Could not change access: ${err instanceof Error ? err.message : 'unknown error'}`, 'error')
+    }
+  }
+
   const copyKey = () => {
     if (!freshKey) return
     navigator.clipboard?.writeText(freshKey.key)
@@ -202,6 +218,12 @@ export default function PartnerApiKeys() {
                   </div>
                 </div>
                 <div className="flex items-center gap-2 flex-shrink-0">
+                  {k.isActive && (
+                    <label className="flex items-center gap-1.5 text-[10.5px] font-semibold text-gray-600 cursor-pointer" title="Deed's own online store: retail prices, stock per location and unit test records">
+                      <input type="checkbox" checked={(k.scopes ?? []).includes('commerce')} onChange={e => setStoreAccess(k, e.target.checked)} />
+                      Online store
+                    </label>
+                  )}
                   <Badge status={k.isActive ? 'active' : 'cancelled'} label={k.isActive ? 'active' : 'revoked'} />
                   {k.isActive && (
                     <button
