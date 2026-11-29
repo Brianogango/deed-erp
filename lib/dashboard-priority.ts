@@ -208,7 +208,7 @@ export function visibleDashboardRepairs<T extends { assignedTechnicianId?: strin
 // links (e.g. the dashboard's Active Users card) land on the right section.
 const SETTINGS_SECTIONS = [
   'general', 'document_layout', 'banks', 'access', 'email', 'crm', 'sales', 'inventory', 'purchase',
-  'repair', 'accounting', 'hr_config', 'pos', 'notifications', 'security', 'partner_api', 'data_cutover', 'audit',
+  'repair', 'accounting', 'hr_config', 'pos', 'notifications', 'security', 'partner_api', 'store_menu', 'data_cutover', 'audit',
 ] as const
 type SettingsSection = typeof SETTINGS_SECTIONS[number]
 
@@ -226,6 +226,9 @@ const SETTINGS_ALIASES: Record<string, SettingsSection> = {
   env: 'security',
   secrets: 'security',
   environment: 'security',
+  store: 'store_menu',
+  online_store: 'store_menu',
+  shop: 'store_menu',
 }
 
 export function resolveSettingsSection(param: string | null | undefined): SettingsSection {

@@ -40,6 +40,8 @@ export interface CompanySettings {
    * reseller feed without touching individual products. Empty/unset = show all.
    */
   partnerHiddenCategories?: string[]
+  /** Departments in the online store's Shop menu (Settings → Online store). See lib/commerce/menu.ts. */
+  storeMenu?: import('@/lib/commerce/menu').StoreMenu
 }
 
 export interface SystemSettings {
