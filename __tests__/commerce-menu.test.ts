@@ -62,4 +62,23 @@ describe('store menu', () => {
     ])
     expect(out[1]).toMatchObject({ kind: 'services', items: 5, groups: [{ label: 'IT services', items: 5, categories: [{ name: 'Support', items: 5 }] }] })
   })
+
+  it('gives departments a short header name and puts the first ones with stock in the header bar', () => {
+    const suggested = suggestStoreMenu(['Laptops', 'Printers', 'CCTV Cameras', 'Routers', 'Antivirus', 'Mice', 'UPS'])
+    expect(suggested.departments.find(d => d.id === 'printers')?.navLabel).toBe('Printers')
+    const menu = sanitizeStoreMenu({ ...suggested, barCount: 3 })
+    expect(menu.barCount).toBe(3)
+    expect(sanitizeStoreMenu({ ...suggested, barCount: 40 }).barCount).toBeUndefined()
+    // a short name equal to the label, or longer than 16 letters, is trimmed away / cut
+    const one = sanitizeStoreMenu({ departments: [{ id: 'a', label: 'Laptops', navLabel: 'Laptops', icon: 'laptop', groups: [] }, { id: 'b', label: 'Printers & scanners', navLabel: 'Printers and all the scanners', icon: 'print', groups: [] }] })
+    expect(one.departments[0].navLabel).toBeUndefined()
+    expect(one.departments[1].navLabel).toBe('Printers and all')
+    const counts = [{ category: 'Laptops', inStock: 4, listed: 4 }, { category: 'Printers', inStock: 0, listed: 2 }, { category: 'CCTV Cameras', inStock: 2, listed: 2 }, { category: 'Routers', inStock: 1, listed: 1 }, { category: 'Antivirus', inStock: 3, listed: 3 }]
+    const shown = resolveStoreMenu(menu, counts)
+    // Printers has no stock, so it is skipped and the next department takes its place in the bar
+    expect(shown.filter(d => d.inBar).map(d => d.navLabel)).toEqual(['Laptops', 'CCTV', 'Networking'])
+    expect(shown.find(d => d.id === 'it-services')?.inBar).toBe(false)
+    // default bar of 6: every one of the 5 departments with something to show fits
+    expect(resolveStoreMenu(suggested, counts).filter(d => d.inBar)).toHaveLength(5)
+  })
 })

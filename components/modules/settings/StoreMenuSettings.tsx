@@ -4,13 +4,13 @@ import { useApp } from '@/lib/store'
 import { Confirm, Field, Input, Select } from '@/components/ui'
 import { Fa } from '@/components/icons'
 import {
-  faArrowDown, faArrowUp, faBatteryFull, faBuilding, faHeadphones, faMicrochip, faXmark, faChevronDown, faCircleInfo, faCloud, faCompactDisc, faDesktop, faEye, faEyeSlash,
+  faArrowDown, faArrowUp, faBars, faBatteryFull, faBuilding, faHeadphones, faMicrochip, faXmark, faChevronDown, faCircleInfo, faCloud, faCompactDisc, faDesktop, faEye, faEyeSlash,
   faHardDrive, faHeadset, faKeyboard, faLaptop, faMemory, faMobileScreenButton, faNetworkWired, faPlug, faPlus, faPrint,
   faScrewdriverWrench, faServer, faShieldHalved, faTags, faTrash, faTriangleExclamation, faTv, faVideo, faWandMagicSparkles, faWifi,
 } from '@fortawesome/free-solid-svg-icons'
 import type { IconDefinition } from '@fortawesome/fontawesome-svg-core'
 import {
-  MAX_DEPARTMENTS, MAX_GROUPS, STORE_MENU_ICONS, sanitizeStoreMenu, suggestStoreMenu, unassignedCategories,
+  DEFAULT_BAR, MAX_BAR, MAX_DEPARTMENTS, MAX_GROUPS, MAX_NAV_LABEL, STORE_MENU_ICONS, sanitizeStoreMenu, suggestStoreMenu, unassignedCategories,
   type StoreDepartment, type StoreGroup, type StoreMenu, type StoreMenuIcon,
 } from '@/lib/commerce/menu'
 import { DEFAULT_SUGGEST } from '@/lib/commerce/addons'
@@ -60,7 +60,7 @@ export default function StoreMenuSettings() {
   const [removeTarget, setRemoveTarget] = useState<StoreDepartment | null>(null)
   const [confirmSuggest, setConfirmSuggest] = useState(false)
 
-  const setDepartments = (fn: (d: StoreDepartment[]) => StoreDepartment[]) => setDraft({ departments: fn(menu.departments) })
+  const setDepartments = (fn: (d: StoreDepartment[]) => StoreDepartment[]) => setDraft({ ...menu, departments: fn(menu.departments) })
   const patch = (id: string, p: Partial<StoreDepartment>) => setDepartments(ds => ds.map(d => (d.id === id ? { ...d, ...p } : d)))
   const move = (i: number, by: number) => setDepartments(ds => {
     const next = [...ds]; const j = i + by
@@ -118,6 +118,7 @@ export default function StoreMenuSettings() {
     return n + (row ? (dept.kind === 'services' ? row.services + row.products : row.products) : 0)
   }, 0)
   const visible = menu.departments.filter(d => d.visible)
+  const barCount = menu.barCount ?? DEFAULT_BAR
 
   return (
     <div>
@@ -139,15 +140,35 @@ export default function StoreMenuSettings() {
             </p>
           </div>
 
-          <p className="text-[10.5px] font-bold text-gray-400 uppercase tracking-widest mb-2">Customers see</p>
-          <div className="flex flex-wrap gap-1.5 mb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <p className="text-[10.5px] font-bold text-gray-400 uppercase tracking-widest m-0">Header bar on the store</p>
+            <label className="text-[11px] font-semibold text-gray-600 inline-flex items-center gap-2">
+              Departments in the bar
+              <select className="border border-gray-200 rounded-lg px-2 py-1 text-[11.5px] bg-white" value={barCount}
+                onChange={e => setDraft({ ...menu, barCount: Number(e.target.value) })}>
+                {Array.from({ length: MAX_BAR + 1 }, (_, k) => <option key={k} value={k}>{k}</option>)}
+              </select>
+            </label>
+          </div>
+          <div className="flex flex-wrap gap-1.5 mb-1.5">
             {visible.length === 0 && <span className="text-[11.5px] text-gray-400 italic">No visible departments. The Shop menu will be empty.</span>}
-            {visible.map(d => (
+            {visible.length > 0 && (
+              <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold px-2.5 py-1.5 rounded-lg" style={{ background: "var(--brand-navy, #20164D)", color: "#fff" }}>
+                <Fa icon={faBars} style={{ fontSize: 11 }} />All categories
+              </span>
+            )}
+            {visible.slice(0, barCount).map(d => (
               <span key={d.id} className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold px-2.5 py-1.5 rounded-lg bg-gray-50 border border-gray-200 text-gray-700">
-                <Fa icon={ICONS[d.icon]} style={{ fontSize: 11 }} className="text-sky-600" />{d.label}
+                <Fa icon={ICONS[d.icon]} style={{ fontSize: 11 }} className="text-sky-600" />{d.navLabel || d.label}
               </span>
             ))}
           </div>
+          <p className="text-[10.5px] text-gray-400 mb-3">
+            {visible.length > barCount
+              ? <>Under All categories only: {visible.slice(barCount).map(d => d.label).join(', ')}. </>
+              : null}
+            Deals, Lipa Pole Pole and Trade-in sit at the right of the bar. On phones every department is in the menu button. A department with nothing in stock is skipped.
+          </p>
 
           {unassigned.length > 0 && (
             <div className="rounded-xl p-3 mb-3 flex gap-2.5 items-start" style={{ background: 'var(--warning-bg)', border: '1px solid color-mix(in srgb, var(--warning) 28%, transparent)' }}>
@@ -213,9 +234,14 @@ export default function StoreMenuSettings() {
                           options={[{ value: 'products', label: 'Products: sold from stock' }, { value: 'services', label: 'Services: customers request a quote' }]} />
                       </Field>
                     </div>
-                    <Field label="One line under the name (optional)" hint="e.g. Supply, installation and support">
-                      <Input value={d.blurb ?? ''} onChange={v => patch(d.id, { blurb: v })} maxLength={90} />
-                    </Field>
+                    <div className="grid sm:grid-cols-2 gap-x-3">
+                      <Field label="Short name for the header bar (optional)" hint={`e.g. Printers for Printers & scanners · up to ${MAX_NAV_LABEL} letters`}>
+                        <Input value={d.navLabel ?? ''} onChange={v => patch(d.id, { navLabel: v })} maxLength={MAX_NAV_LABEL} placeholder={d.label} />
+                      </Field>
+                      <Field label="One line under the name (optional)" hint="e.g. Supply, installation and support">
+                        <Input value={d.blurb ?? ''} onChange={v => patch(d.id, { blurb: v })} maxLength={90} />
+                      </Field>
+                    </div>
                     <p className="text-[11px] font-semibold text-gray-600 mb-1.5">Icon</p>
                     <div className="flex flex-wrap gap-1.5 mb-3">
                       {STORE_MENU_ICONS.map(ic => (

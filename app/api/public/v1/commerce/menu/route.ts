@@ -12,7 +12,10 @@ export const dynamic = 'force-dynamic'
 // Settings → Online store. Each department lists its categories with counts:
 // in-stock products for product departments, listed items for service
 // departments (IT services, installations…), which never run out.
-// Until the menu is set up, departments are suggested from category names.
+// Each department also carries `navLabel` (its short name for the header bar)
+// and `inBar` (whether it gets its own header button; the rest are reached from
+// All categories). Until the menu is set up, departments are suggested from
+// category names.
 
 const json = (body: unknown, request: Request, init?: ResponseInit) =>
   NextResponse.json(body, { ...init, headers: { ...partnerCorsHeaders(request), ...(init?.headers ?? {}) } })

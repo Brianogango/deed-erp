@@ -45,16 +45,23 @@ export interface StoreDepartment {
   categories: string[]
   /** One short line under the label, e.g. "Supply, install and support". */
   blurb?: string
+  /** Shorter name for the store's header bar, e.g. "Printers" for "Printers & scanners". */
+  navLabel?: string
 }
 
 export interface StoreMenu {
   departments: StoreDepartment[]
+  /** How many departments get their own button in the header bar; the rest are under All categories. */
+  barCount?: number
 }
 
 export const MAX_DEPARTMENTS = 14
 export const MAX_GROUPS = 8
 const MAX_LABEL = 40
 const MAX_BLURB = 90
+export const MAX_NAV_LABEL = 16
+export const MAX_BAR = 8
+export const DEFAULT_BAR = 6
 
 type DefaultDepartment = Omit<StoreDepartment, 'groups' | 'categories'> & { groups: string[] }
 
@@ -62,19 +69,19 @@ type DefaultDepartment = Omit<StoreDepartment, 'groups' | 'categories'> & { grou
 export const DEFAULT_DEPARTMENTS: DefaultDepartment[] = [
   { id: 'laptops', label: 'Laptops', icon: 'laptop', kind: 'products', visible: true, blurb: 'Renewed and new, every one tested',
     groups: ['Laptops', 'AI PCs'] },
-  { id: 'desktops-monitors', label: 'Desktops & monitors', icon: 'desktop', kind: 'products', visible: true, blurb: 'Office desktops, monitors and docks',
+  { id: 'desktops-monitors', label: 'Desktops & monitors', icon: 'desktop', kind: 'products', visible: true, navLabel: 'Desktops', blurb: 'Office desktops, monitors and docks',
     groups: ['Desktops', 'Monitors'] },
-  { id: 'printers', label: 'Printers & scanners', icon: 'print', kind: 'products', visible: true, blurb: 'Printers, ink, toner, scanners and projectors',
+  { id: 'printers', label: 'Printers & scanners', icon: 'print', kind: 'products', visible: true, navLabel: 'Printers', blurb: 'Printers, ink, toner, scanners and projectors',
     groups: ['Printers', 'Printer ink & toner', 'Scanners', 'Projectors'] },
-  { id: 'cctv', label: 'CCTV & security', icon: 'video', kind: 'products', visible: true, blurb: 'Cameras, recorders and alarms',
+  { id: 'cctv', label: 'CCTV & security', icon: 'video', kind: 'products', visible: true, navLabel: 'CCTV', blurb: 'Cameras, recorders and alarms',
     groups: ['Cameras', 'Recorders', 'Kits & alarms'] },
   { id: 'networking', label: 'Networking', icon: 'network-wired', kind: 'products', visible: true, blurb: 'Routers, switches and cabling',
     groups: ['Routers & Wi-Fi', 'Switches', 'Cabling & racks'] },
   { id: 'software', label: 'Software', icon: 'compact-disc', kind: 'products', visible: true, blurb: 'Genuine licences, installed on request',
     groups: ['Operating systems', 'Office & productivity', 'Security'] },
-  { id: 'parts', label: 'Parts & accessories', icon: 'memory', kind: 'products', visible: true, blurb: 'Storage, input, power, audio, cables and bags',
+  { id: 'parts', label: 'Parts & accessories', icon: 'memory', kind: 'products', visible: true, navLabel: 'Accessories', blurb: 'Storage, input, power, audio, cables and bags',
     groups: ['Storage & memory', 'Input accessories', 'Power & charging', 'Audio & video', 'Cables & adapters', 'Laptop bags & sleeves'] },
-  { id: 'ups', label: 'UPS & power backups', icon: 'battery-full', kind: 'products', visible: true, blurb: 'Keep working through power cuts',
+  { id: 'ups', label: 'UPS & power backups', icon: 'battery-full', kind: 'products', visible: true, navLabel: 'Power backups', blurb: 'Keep working through power cuts',
     groups: ['UPS & power backups'] },
   { id: 'it-services', label: 'IT services', icon: 'headset', kind: 'services', visible: true, blurb: 'Outsourced support, installation and maintenance',
     groups: ['IT services'] },
@@ -179,12 +186,15 @@ export function sanitizeStoreMenu(input: unknown): StoreMenu {
       groups.push({ label: gl, categories: cats, ...(sug ? { suggest: sug } : {}) })
     }
     const blurb = clean(d.blurb, MAX_BLURB)
+    const navLabel = clean(d.navLabel, MAX_NAV_LABEL)
     departments.push(withCategories({
       id, label, icon, kind: d.kind === 'services' ? 'services' : 'products', visible: d.visible !== false, groups,
       ...(blurb ? { blurb } : {}),
+      ...(navLabel && navLabel !== label ? { navLabel } : {}),
     }))
   }
-  return { departments }
+  const bar = Number((input as StoreMenu | null)?.barCount)
+  return { departments, ...(Number.isInteger(bar) && bar >= 0 && bar <= MAX_BAR ? { barCount: bar } : {}) }
 }
 
 /** Categories that exist in the ERP but are in no group, so the store cannot show them. */
@@ -209,6 +219,10 @@ export interface ResolvedDepartment {
   icon: StoreMenuIcon
   kind: DepartmentKind
   blurb: string | null
+  /** Name for the header bar (the short name, or the label). */
+  navLabel: string
+  /** Has its own button in the header bar; otherwise reached from All categories. */
+  inBar: boolean
   /** Items the store can show: in-stock products, or listed services. */
   items: number
   groups: ResolvedGroup[]
@@ -224,6 +238,8 @@ export interface ResolvedDepartment {
  */
 export function resolveStoreMenu(menu: StoreMenu, counts: CategoryCount[]): ResolvedDepartment[] {
   const byName = new Map(counts.map(c => [c.category.trim().toLowerCase(), c]))
+  const bar = menu.barCount ?? DEFAULT_BAR
+  let shown = 0
   return menu.departments.filter(d => d.visible).flatMap(d => {
     const services = d.kind === 'services'
     const groups = d.groups.flatMap(g => {
@@ -239,6 +255,7 @@ export function resolveStoreMenu(menu: StoreMenu, counts: CategoryCount[]): Reso
     const items = groups.reduce((n, g) => n + g.items, 0)
     if (!services && items === 0) return []
     const categories = groups.flatMap(g => g.categories.length ? g.categories : [{ name: g.label, items: g.items }])
-    return [{ id: d.id, label: d.label, icon: d.icon, kind: d.kind, blurb: d.blurb ?? null, items, groups, categories }]
+    const inBar = shown++ < bar
+    return [{ id: d.id, label: d.label, icon: d.icon, kind: d.kind, blurb: d.blurb ?? null, navLabel: d.navLabel || d.label, inBar, items, groups, categories }]
   })
 }
