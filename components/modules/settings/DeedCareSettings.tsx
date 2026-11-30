@@ -71,7 +71,7 @@ export default function DeedCareSettings() {
                 options={[{ value: 'refurbished', label: 'Refurbished' }, { value: 'new', label: 'New' }, { value: 'all', label: 'All items' }]} /></label>
             </div>
             <label className="text-[10.5px] font-semibold text-gray-500 block">What it includes, one per line
-              <Textarea value={p.perks.join('\n')} onChange={v => patch(i, { perks: v.split('\n') })} rows={2} placeholder="Priority repair at our Nairobi service centre" />
+              <Textarea value={p.perks.join('\n')} onChange={v => patch(i, { perks: v.split('\n') })} rows={Math.max(2, p.perks.length)} placeholder="Priority repair at our Nairobi service centre" />
             </label>
             <p className="text-[10.5px] text-gray-500 mt-1.5">
               Customers pay: {EXAMPLES.map(n => `${kes(carePrice(p, n))} on a ${kes(n)} item`).join(' · ')}
