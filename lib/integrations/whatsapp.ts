@@ -1,3 +1,4 @@
+import { isTestEnv } from '@/lib/env/app-env'
 // ─── WhatsApp Business API Integration ────────────────────────────────────────
 
 /**
@@ -75,6 +76,11 @@ function recordWhatsAppFailure(shouldTrip: boolean) {
  * Send WhatsApp message via Cloud API
  */
 export const sendWhatsAppMessage = async (message: WhatsAppMessage): Promise<WhatsAppResult> => {
+  // The test copy never messages real customers.
+  if (isTestEnv()) {
+    logWhatsAppForDev(message)
+    return { success: false, error: 'WhatsApp is switched off in the test environment.', errorCode: 'not_configured' }
+  }
   const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID
   const accessToken = process.env.WHATSAPP_ACCESS_TOKEN
 

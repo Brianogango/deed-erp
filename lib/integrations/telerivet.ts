@@ -1,3 +1,4 @@
+import { isTestEnv } from '@/lib/env/app-env'
 import crypto from 'node:crypto'
 
 type TelerivetSendResult = {
@@ -67,6 +68,11 @@ export async function sendTelerivetSms(input: {
   to: string
   message: string
 }): Promise<TelerivetSendResult> {
+  // The test copy never texts real customers.
+  if (isTestEnv()) {
+    console.info('[sms] test environment — not sent', { to: input.to.replace(/\d(?=\d{3})/g, '•') })
+    return { success: false, error: 'SMS is switched off in the test environment.' } as TelerivetSendResult
+  }
   const apiKey = String(process.env.TELERIVET_API_KEY || '').trim()
   const projectId = String(process.env.TELERIVET_PROJECT_ID || '').trim()
   const phoneId = String(process.env.TELERIVET_PHONE_ID || '').trim()

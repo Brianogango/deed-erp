@@ -1,3 +1,4 @@
+import { isTestEnv } from '@/lib/env/app-env'
 export type MpesaEnv = 'sandbox' | 'production'
 
 export type MpesaConfig = {
@@ -22,7 +23,8 @@ export function mpesaConfigured(cfg: Partial<MpesaConfig> | null | undefined): c
 }
 
 export function loadMpesaConfig(): MpesaConfig | null {
-  const env: MpesaEnv = process.env.MPESA_ENV === 'production' ? 'production' : 'sandbox'
+  // The test copy is always on the Safaricom sandbox: no real money moves.
+  const env: MpesaEnv = process.env.MPESA_ENV === 'production' && !isTestEnv() ? 'production' : 'sandbox'
   const consumerKey = (process.env.MPESA_CONSUMER_KEY || '').trim()
   const consumerSecret = (process.env.MPESA_CONSUMER_SECRET || '').trim()
   const shortcode = (process.env.MPESA_SHORTCODE || '').trim()

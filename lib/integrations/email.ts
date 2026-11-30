@@ -1,3 +1,4 @@
+import { isTestEnv } from '@/lib/env/app-env'
 import { brandedEmailHtml, emailParagraph, emailSignature, emailTableHtml, emailTotalsHtml, wrapEmailFragment, type BrandedAction } from '@/lib/email/branded-layout'
 // ─── Email Integration Layer ─────────────────────────────────────────────────
 
@@ -263,6 +264,20 @@ export const sendEmail = async (input: EmailMessage): Promise<EmailResult> => {
   const message: EmailMessage = input.plain || !input.html
     ? input
     : { ...input, html: wrapEmailFragment(input.html, input.subject) }
+  // The test copy never emails real people: everything goes to one test
+  // inbox (TEST_EMAIL_REDIRECT), or is only logged.
+  if (isTestEnv()) {
+    const redirect = String(process.env.TEST_EMAIL_REDIRECT || '').trim()
+    if (!redirect) {
+      logEmailForDev(message)
+      return { success: true, messageId: `test-${Date.now()}` }
+    }
+    const original = [message.to, message.cc, message.bcc].flat().filter(Boolean).join(', ')
+    message.to = redirect
+    message.cc = undefined
+    message.bcc = undefined
+    message.subject = `[TEST → ${original}] ${message.subject}`
+  }
   // Development mode: Just log
   if (process.env.NODE_ENV !== 'production') {
     logEmailForDev(message)

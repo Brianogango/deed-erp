@@ -24,6 +24,7 @@ import SwRegister from '@/components/SwRegister'
 import ClientStoreShapeGuard from '@/components/ClientStoreShapeGuard'
 import VersionDriftBanner from '@/components/layout/VersionDriftBanner'
 import { getServerBuildId } from '@/lib/app-version'
+import { isTestEnv } from '@/lib/env/app-env'
 import { robotoFlex, openSans, dmMono } from './fonts'
 
 export const metadata: Metadata = {
@@ -76,6 +77,20 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <SwRegister />
         {children}
         <VersionDriftBanner />
+        {/* The test copy (erp-test) says so on every page, so nobody mistakes it for the live ERP. */}
+        {isTestEnv() ? (
+          <div
+            role="status"
+            aria-label="Test environment"
+            style={{
+              position: 'fixed', left: '50%', bottom: 8, transform: 'translateX(-50%)', zIndex: 2147483000,
+              pointerEvents: 'none', background: 'var(--warning)', color: '#fff', borderRadius: 999,
+              padding: '4px 14px', fontSize: 11, fontWeight: 800, letterSpacing: '0.06em', boxShadow: '0 2px 8px rgba(0,0,0,.18)',
+            }}
+          >
+            TEST ENVIRONMENT — not the live ERP
+          </div>
+        ) : null}
       </body>
     </html>
   )
