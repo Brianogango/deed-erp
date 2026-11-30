@@ -42,6 +42,8 @@ export interface CompanySettings {
   partnerHiddenCategories?: string[]
   /** Departments in the online store's Shop menu (Settings → Online store). See lib/commerce/menu.ts. */
   storeMenu?: import('@/lib/commerce/menu').StoreMenu
+  /** Deed Care+ warranty-extension plans, priced as a % of the item (Settings → Online store). See lib/commerce/care.ts. */
+  deedCare?: import('@/lib/commerce/care').CareSettings
 }
 
 export interface SystemSettings {

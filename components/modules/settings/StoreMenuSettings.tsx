@@ -4,21 +4,23 @@ import { useApp } from '@/lib/store'
 import { Confirm, Field, Input, Select } from '@/components/ui'
 import { Fa } from '@/components/icons'
 import {
-  faArrowDown, faArrowUp, faBuilding, faChevronDown, faCircleInfo, faCloud, faCompactDisc, faDesktop, faEye, faEyeSlash,
+  faArrowDown, faArrowUp, faBatteryFull, faBuilding, faHeadphones, faMicrochip, faXmark, faChevronDown, faCircleInfo, faCloud, faCompactDisc, faDesktop, faEye, faEyeSlash,
   faHardDrive, faHeadset, faKeyboard, faLaptop, faMemory, faMobileScreenButton, faNetworkWired, faPlug, faPlus, faPrint,
   faScrewdriverWrench, faServer, faShieldHalved, faTags, faTrash, faTriangleExclamation, faTv, faVideo, faWandMagicSparkles, faWifi,
 } from '@fortawesome/free-solid-svg-icons'
 import type { IconDefinition } from '@fortawesome/fontawesome-svg-core'
 import {
-  MAX_DEPARTMENTS, STORE_MENU_ICONS, sanitizeStoreMenu, suggestStoreMenu, unassignedCategories,
-  type StoreDepartment, type StoreMenu, type StoreMenuIcon,
+  MAX_DEPARTMENTS, MAX_GROUPS, STORE_MENU_ICONS, sanitizeStoreMenu, suggestStoreMenu, unassignedCategories,
+  type StoreDepartment, type StoreGroup, type StoreMenu, type StoreMenuIcon,
 } from '@/lib/commerce/menu'
+import { DEFAULT_SUGGEST } from '@/lib/commerce/addons'
+import DeedCareSettings from './DeedCareSettings'
 
 const ICONS: Record<StoreMenuIcon, IconDefinition> = {
   laptop: faLaptop, desktop: faDesktop, print: faPrint, video: faVideo, 'network-wired': faNetworkWired, 'compact-disc': faCompactDisc,
   memory: faMemory, headset: faHeadset, 'screwdriver-wrench': faScrewdriverWrench, server: faServer, 'mobile-screen-button': faMobileScreenButton,
   tv: faTv, keyboard: faKeyboard, 'shield-halved': faShieldHalved, cloud: faCloud, plug: faPlug, 'hard-drive': faHardDrive, wifi: faWifi,
-  building: faBuilding, tags: faTags,
+  building: faBuilding, tags: faTags, 'battery-full': faBatteryFull, microchip: faMicrochip, headphones: faHeadphones,
 }
 
 const same = (a: StoreMenu, b: StoreMenu) => JSON.stringify(a) === JSON.stringify(b)
@@ -66,19 +68,41 @@ export default function StoreMenuSettings() {
     ;[next[i], next[j]] = [next[j], next[i]]
     return next
   })
-  const ownerOf = (cat: string) => menu.departments.find(d => d.categories.some(c => c.toLowerCase() === cat.toLowerCase()))
-  const toggleCategory = (dept: StoreDepartment, cat: string) => {
-    const has = dept.categories.some(c => c.toLowerCase() === cat.toLowerCase())
-    setDepartments(ds => ds.map(d => {
-      // A category lives in one department: adding it here takes it out of the other.
-      const without = d.categories.filter(c => c.toLowerCase() !== cat.toLowerCase())
-      if (d.id !== dept.id) return has ? d : { ...d, categories: without }
-      return { ...d, categories: has ? without : [...without, cat] }
-    }))
+  const lc = (x: string) => x.toLowerCase()
+  /** Where a category sits now: department and group. */
+  const ownerOf = (cat: string) => {
+    for (const d of menu.departments) for (const g of d.groups) if (g.categories.some(c => lc(c) === lc(cat))) return { d, g }
+    return undefined
+  }
+  const withGroups = (d: StoreDepartment, groups: StoreGroup[]): StoreDepartment => ({ ...d, groups, categories: groups.flatMap(g => g.categories) })
+  const patchGroup = (deptId: string, gi: number, p: Partial<StoreGroup>) =>
+    setDepartments(ds => ds.map(d => (d.id === deptId ? withGroups(d, d.groups.map((g, k) => (k === gi ? { ...g, ...p } : g))) : d)))
+  const moveGroup = (deptId: string, gi: number, by: number) => setDepartments(ds => ds.map(d => {
+    if (d.id !== deptId) return d
+    const next = [...d.groups]; const j = gi + by
+    if (j < 0 || j >= next.length) return d
+    ;[next[gi], next[j]] = [next[j], next[gi]]
+    return withGroups(d, next)
+  }))
+  const addGroup = (deptId: string) => setDepartments(ds => ds.map(d => (d.id === deptId ? withGroups(d, [...d.groups, { label: 'New group', categories: [] }]) : d)))
+  const removeGroup = (deptId: string, gi: number) => setDepartments(ds => ds.map(d => (d.id === deptId ? withGroups(d, d.groups.filter((_, k) => k !== gi)) : d)))
+  /** Tick a category into a group. A category lives in one place: ticking it here takes it out of anywhere else. */
+  const toggleCategory = (deptId: string, gi: number, cat: string) => {
+    const here = menu.departments.find(d => d.id === deptId)?.groups[gi]?.categories.some(c => lc(c) === lc(cat))
+    setDepartments(ds => ds.map(d => withGroups(d, d.groups.map((g, k) => {
+      const without = g.categories.filter(c => lc(c) !== lc(cat))
+      return d.id === deptId && k === gi && !here ? { ...g, categories: [...without, cat] } : { ...g, categories: without }
+    }))))
+  }
+  const allGroupLabels = useMemo(() => [...new Set(menu.departments.filter(d => d.kind === 'products').flatMap(d => d.groups.map(g => g.label)))], [menu])
+  const suggestionsFor = (g: StoreGroup) => g.suggest ?? DEFAULT_SUGGEST[g.label] ?? []
+  const toggleSuggest = (deptId: string, gi: number, g: StoreGroup, label: string) => {
+    const cur = suggestionsFor(g)
+    patchGroup(deptId, gi, { suggest: cur.includes(label) ? cur.filter(x => x !== label) : [...cur, label].slice(0, 6) })
   }
   const addDepartment = () => {
     const id = `department-${Date.now().toString(36)}`
-    setDepartments(ds => [...ds, { id, label: 'New department', icon: 'tags', kind: 'products', visible: true, categories: [] }])
+    setDepartments(ds => [...ds, { id, label: 'New department', icon: 'tags', kind: 'products', visible: true, groups: [{ label: 'New group', categories: [] }], categories: [] }])
     setOpen(id)
   }
   const save = () => {
@@ -89,7 +113,7 @@ export default function StoreMenuSettings() {
   }
 
   const unassigned = unassignedCategories(menu, categoryNames)
-  const countFor = (dept: StoreDepartment) => dept.categories.reduce((n, c) => {
+  const countFor = (dept: StoreDepartment) => dept.groups.flatMap(g => g.categories).reduce((n, c) => {
     const row = categories.find(x => x.name.toLowerCase() === c.toLowerCase())
     return n + (row ? (dept.kind === 'services' ? row.services + row.products : row.products) : 0)
   }, 0)
@@ -201,23 +225,55 @@ export default function StoreMenuSettings() {
                         </button>
                       ))}
                     </div>
-                    <p className="text-[11px] font-semibold text-gray-600 mb-1.5">Categories in this department</p>
-                    {categories.length === 0 ? <p className="text-[11px] text-gray-400 italic mb-2">No product categories in the ERP yet.</p> : (
-                      <div className="flex flex-wrap gap-1.5 mb-3">
-                        {categories.map(c => {
-                          const mine = d.categories.some(x => x.toLowerCase() === c.name.toLowerCase())
-                          const other = !mine ? ownerOf(c.name) : undefined
-                          const count = d.kind === 'services' ? c.services + c.products : c.products
-                          return (
-                            <button key={c.name} onClick={() => toggleCategory(d, c.name)} aria-pressed={mine}
-                              title={other ? `Now in ${other.label}; ticking moves it here` : undefined}
-                              className={`text-[11px] px-2.5 py-1.5 rounded-lg border font-semibold inline-flex items-center gap-1.5 ${mine ? 'border-sky-600 bg-sky-50 text-sky-800' : other ? 'border-gray-200 bg-white text-gray-400' : 'border-gray-300 bg-white text-gray-700'}`}>
-                              {c.name}<span className="font-normal opacity-70">{count}</span>{other && <span className="font-normal opacity-70">· {other.label}</span>}
-                            </button>
-                          )
-                        })}
+                    <div className="flex items-center justify-between mb-1.5">
+                      <p className="text-[11px] font-semibold text-gray-600 m-0">Groups and their links · {d.groups.length} of {MAX_GROUPS}</p>
+                      <button className="text-[11px] font-semibold text-gray-700 inline-flex items-center gap-1 disabled:opacity-40" onClick={() => addGroup(d.id)} disabled={d.groups.length >= MAX_GROUPS}>
+                        <Fa icon={faPlus} style={{ fontSize: 9 }} />Add group
+                      </button>
+                    </div>
+                    <p className="text-[10.5px] text-gray-400 mb-2">Each group is a heading in the Shop menu; the categories ticked under it become its links. A group whose only category has its own name shows as a heading alone.</p>
+                    {d.groups.map((g, gi) => (
+                      <div key={gi} className="rounded-xl border border-gray-200 bg-white p-3 mb-2">
+                        <div className="flex items-center gap-2 mb-2">
+                          <div className="flex flex-col">
+                            <button className="w-5 h-4 text-gray-400 hover:text-gray-700 disabled:opacity-30" onClick={() => moveGroup(d.id, gi, -1)} disabled={gi === 0} aria-label={`Move ${g.label} up`}><Fa icon={faArrowUp} style={{ fontSize: 9 }} /></button>
+                            <button className="w-5 h-4 text-gray-400 hover:text-gray-700 disabled:opacity-30" onClick={() => moveGroup(d.id, gi, 1)} disabled={gi === d.groups.length - 1} aria-label={`Move ${g.label} down`}><Fa icon={faArrowDown} style={{ fontSize: 9 }} /></button>
+                          </div>
+                          <div className="flex-1"><Input value={g.label} onChange={v => patchGroup(d.id, gi, { label: v })} maxLength={40} placeholder="Group heading, e.g. Laptops" /></div>
+                          <button className="w-8 h-8 text-gray-400 hover:text-red-600" onClick={() => removeGroup(d.id, gi)} aria-label={`Remove group ${g.label}`}><Fa icon={faXmark} style={{ fontSize: 12 }} /></button>
+                        </div>
+                        {categories.length === 0 ? <p className="text-[11px] text-gray-400 italic mb-1">No product categories in the ERP yet.</p> : (
+                          <div className="flex flex-wrap gap-1.5">
+                            {categories.map(c => {
+                              const mine = g.categories.some(x => lc(x) === lc(c.name))
+                              const where = !mine ? ownerOf(c.name) : undefined
+                              const count = d.kind === 'services' ? c.services + c.products : c.products
+                              return (
+                                <button key={c.name} onClick={() => toggleCategory(d.id, gi, c.name)} aria-pressed={mine}
+                                  title={where ? `Now under ${where.d.label} › ${where.g.label}; ticking moves it here` : undefined}
+                                  className={`text-[11px] px-2.5 py-1.5 rounded-lg border font-semibold inline-flex items-center gap-1.5 ${mine ? 'border-sky-600 bg-sky-50 text-sky-800' : where ? 'border-gray-200 bg-white text-gray-400' : 'border-gray-300 bg-white text-gray-700'}`}>
+                                  {c.name}<span className="font-normal opacity-70">{count}</span>{where && <span className="font-normal opacity-70">· {where.g.label}</span>}
+                                </button>
+                              )
+                            })}
+                          </div>
+                        )}
+                        {d.kind === 'products' && (
+                          <div className="mt-2.5">
+                            <p className="text-[10.5px] font-semibold text-gray-500 mb-1">Suggest add-ons from{g.suggest ? '' : ' (default)'}</p>
+                            <div className="flex flex-wrap gap-1">
+                              {allGroupLabels.filter(l => l !== g.label).map(l => {
+                                const on = suggestionsFor(g).includes(l)
+                                return (
+                                  <button key={l} onClick={() => toggleSuggest(d.id, gi, g, l)} aria-pressed={on}
+                                    className={`text-[10.5px] px-2 py-1 rounded-md border ${on ? 'border-sky-600 bg-sky-50 text-sky-800 font-semibold' : 'border-gray-200 bg-white text-gray-500'}`}>{l}</button>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        )}
                       </div>
-                    )}
+                    ))}
                     {d.kind === 'services' && (
                       <p className="text-[11px] text-gray-500 mb-3">
                         Services come from products whose kind is <b>Service</b> in these categories, e.g. “Network installation” or “Monthly IT support”. Each shows its price, or “Request a quote” when the price is 0.
@@ -234,10 +290,12 @@ export default function StoreMenuSettings() {
         </div>
       </div>
 
+      <DeedCareSettings />
+
       {removeTarget && (
         <Confirm
           title={`Remove ${removeTarget.label}?`}
-          message="Its categories go back to unassigned. Products are not touched. Nothing changes on the store until you save the menu."
+          message="Its groups and categories go back to unassigned. Products are not touched. Nothing changes on the store until you save the menu."
           confirmLabel="Remove"
           onConfirm={() => { setDepartments(ds => ds.filter(x => x.id !== removeTarget.id)); setRemoveTarget(null) }}
           onCancel={() => setRemoveTarget(null)}
@@ -246,7 +304,7 @@ export default function StoreMenuSettings() {
       {confirmSuggest && (
         <Confirm
           title="Start from the suggested departments?"
-          message="This replaces the departments below with the standard set (Laptops, Printers & scanners, CCTV & security, Networking, Software, Parts & accessories, IT services…) and places each category by its name. Nothing changes on the store until you save the menu."
+          message="This replaces the departments below with the standard set (Laptops, Desktops & monitors, Printers & scanners, CCTV & security, Networking, Software, Parts & accessories, UPS & power backups, IT services) with their groups, and places each category by its name. Nothing changes on the store until you save the menu."
           confirmLabel="Use suggestions"
           confirmColor="bg-emerald-600 hover:bg-emerald-700"
           onConfirm={() => { setDraft(suggestStoreMenu(categoryNames)); setConfirmSuggest(false) }}
