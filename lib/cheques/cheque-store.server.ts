@@ -1,6 +1,6 @@
 import 'server-only'
 import type { Cheque } from '@prisma/client'
-import { CHEQUE_STATUSES, chequeAlert, type ChequeAlert, type ChequeDirection, type ChequeStatus } from './cheque-rules'
+import { CHEQUE_STATUSES, bounceCount, chequeAlert, type ChequeAlert, type ChequeDirection, type ChequeStatus } from './cheque-rules'
 
 export const CHEQUE_IMAGE_BUCKET = 'uploads'
 export const CHEQUE_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp'])
@@ -24,6 +24,8 @@ export interface ChequeDto {
   notes: string | null
   hasImage: boolean
   history: ChequeHistoryEntry[]
+  /** Times it has bounced / been returned; a re-presented cheque keeps its history. */
+  bounceCount: number
   alert: ChequeAlert
   createdAt: string
   updatedAt: string
@@ -55,6 +57,7 @@ export function toChequeDto(row: Cheque, today = nairobiToday()): ChequeDto {
     notes: row.notes,
     hasImage: Boolean(row.imageKey),
     history: Array.isArray(row.history) ? (row.history as ChequeHistoryEntry[]) : [],
+    bounceCount: bounceCount(Array.isArray(row.history) ? (row.history as ChequeHistoryEntry[]) : []),
     alert: chequeAlert({ status, chequeDate }, today),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

@@ -81,6 +81,32 @@ describe('cheque register API', () => {
     expect((await res.json()).error).toContain('000123')
   })
 
+  it('offers to re-present a bounced cheque instead of a dead end, and keeps one record', async () => {
+    const { cheque } = await (await post(valid)).json()
+    await patch(cheque.id, { status: 'deposited' })
+    expect((await patch(cheque.id, { status: 'bounced', note: 'Insufficient funds' })).status).toBe(200)
+    const again = await post(valid)
+    expect(again.status).toBe(409)
+    const body = await again.json()
+    expect(body.error).toContain('bounced')
+    expect(body.error).toContain('Insufficient funds')
+    expect(body.duplicate).toMatchObject({ id: cheque.id, status: 'bounced', canRepresent: true, bounceCount: 1 })
+    // Re-present the same record with the date the customer agreed.
+    const back = await patch(cheque.id, { status: 'pending', note: 'Re-presented after bouncing', chequeDate: '2026-11-25' })
+    expect(back.status).toBe(200)
+    const { cheque: reopened } = await back.json()
+    expect(reopened).toMatchObject({ status: 'pending', chequeDate: '2026-11-25', bounceCount: 1 })
+    expect(reopened.history.map((x: any) => x.status)).toEqual(['pending', 'deposited', 'bounced', 'pending'])
+    expect(h.rows).toHaveLength(1)
+  })
+
+  it('still refuses a true duplicate, saying where it is', async () => {
+    await post(valid)
+    const body = await (await post(valid)).json()
+    expect(body.duplicate).toMatchObject({ status: 'pending', canRepresent: false })
+    expect(body.error).toContain('held')
+  })
+
   it('keeps the photo and rejects one that is not an image', async () => {
     const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').toString('base64')
     const ok = await post({ ...valid, chequeNumber: '000200', imageBase64: png, imageType: 'image/png' })
