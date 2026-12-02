@@ -77,7 +77,7 @@ export function consignmentFromRow(row: ConsignmentRow, purchaseOrderRef?: strin
  * order carries it.
  */
 export function consignmentPurchaseOrderBody(input: {
-  device: Pick<ConsignmentDevice, 'serialNumber' | 'assetId' | 'vendorId' | 'vendorName' | 'receivedAt' | 'accessories'>
+  device: Pick<ConsignmentDevice, 'serialNumber' | 'assetId' | 'vendorId' | 'vendorName' | 'receivedAt' | 'accessories' | 'conditionGrade'>
   productId: string
   productName: string
   price: number
@@ -96,6 +96,9 @@ export function consignmentPurchaseOrderBody(input: {
       qty: 1,
       unitPrice: input.price,
       taxRate: 0,
+      // The goods receipt starts with this serial filled in, as for imported orders.
+      importedSerials: [device.serialNumber],
+      specs: [device.conditionGrade ? `Condition: ${device.conditionGrade}` : '', accessoriesLabel(device)].filter(Boolean).join(' · '),
     }],
   }
 }

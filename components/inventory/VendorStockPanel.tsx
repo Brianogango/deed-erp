@@ -2,7 +2,9 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { Field, Input, Modal, SearchPicker, Textarea } from '@/components/ui'
-import { fmtKes } from '@/lib/store'
+import { fmtKes, useApp } from '@/lib/store'
+import ProductFormModal from '@/components/inventory/ProductFormModal'
+import { canCreateProductFromSales } from '@/lib/sales/similar-products'
 import { CONSIGNMENT_ACCESSORIES, hasCharger, missingAssetId, normalizeAccessories, summariseConsignments, type ConsignmentStatus } from '@/lib/inventory/consignment'
 
 /**
@@ -73,6 +75,24 @@ export default function VendorStockPanel() {
     accessories: f.accessories.includes(name) ? f.accessories.filter(a => a !== name) : [...f.accessories, name],
   }))
   const patch = (next: Partial<typeof form>) => setForm(f => ({ ...f, ...next }))
+
+  // Not in the catalogue: open the product form here (pre-filled with what was
+  // typed, or the model noted at book-in) and link the new product straight away.
+  const { currentUser } = useApp()
+  const canCreateProduct = canCreateProductFromSales(currentUser?.role)
+  const [creatingProduct, setCreatingProduct] = useState<string | null>(null)
+  const startCreateProduct = (typed: string) => {
+    const model = form.productName || (dialog?.kind === 'purchase' ? dialog.device.productName ?? '' : '')
+    setCreatingProduct((typed.trim() || model).trim())
+  }
+  const linkNewProduct = (p: { id: string; name: string; sku?: string }) => {
+    setData(d => ({ ...d, products: d.products.some(x => x.id === p.id) ? d.products : [{ id: p.id, name: p.name, sku: p.sku ?? '' }, ...d.products] }))
+    patch({ productId: p.id, productLabel: p.name, ...(dialog?.kind === 'receive' && !form.productName ? { productName: p.name } : {}) })
+    setCreatingProduct(null)
+  }
+  const createProductProps = canCreateProduct
+    ? { onCreateNew: startCreateProduct, createNewLabels: { title: '+ Create product', subtitle: 'Opens the product form; it is linked to this machine' } }
+    : {}
 
   const load = async () => {
     setLoading(true); setError('')
@@ -314,6 +334,7 @@ export default function VendorStockPanel() {
                   selectedLabel={form.productLabel || undefined}
                   formatSelected={p => p.name}
                   onSelect={p => patch({ productId: p.id, productLabel: p.name })}
+                  {...createProductProps}
                   renderItem={p => <span className="text-sm">{p.name}<span className="ml-2 font-mono text-xs text-slate-400">{p.sku}</span></span>}
                 />
                 <Field label="Notes"><Textarea value={form.notes} onChange={v => patch({ notes: v })} rows={2} /></Field>
@@ -333,6 +354,7 @@ export default function VendorStockPanel() {
                   selectedLabel={form.productLabel || undefined}
                   formatSelected={p => p.name}
                   onSelect={p => patch({ productId: p.id, productLabel: p.name })}
+                  {...createProductProps}
                   renderItem={p => <span className="text-sm">{p.name}<span className="ml-2 font-mono text-xs text-slate-400">{p.sku}</span></span>}
                 />
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -369,6 +391,13 @@ export default function VendorStockPanel() {
             {formError && <p className="m-0 rounded-lg bg-red-50 px-3 py-2 text-[11px] font-semibold text-red-700">{formError}</p>}
           </div>
         </Modal>
+      )}
+      {creatingProduct !== null && (
+        <ProductFormModal
+          start={{ mode: 'new', name: creatingProduct, tracking: 'SERIAL' }}
+          onClose={() => setCreatingProduct(null)}
+          onSaved={linkNewProduct}
+        />
       )}
     </div>
   )
