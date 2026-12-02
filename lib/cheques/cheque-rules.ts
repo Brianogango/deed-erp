@@ -183,3 +183,92 @@ export function normalizeChequeDate(raw: string): string {
   if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) return ''
   return date.toISOString().slice(0, 10)
 }
+
+
+// ── Bounced cheques: re-presenting the same paper cheque ───────────────────
+
+type HistoryLike = { at: string; status: ChequeStatus; note?: string }
+
+/** How many times this cheque has bounced (or, for our own cheques, been returned). */
+export function bounceCount(history: readonly HistoryLike[] | null | undefined): number {
+  return (history ?? []).filter(h => h.status === 'bounced').length
+}
+
+/** The latest bounce: when, and the reason given. */
+export function lastBounce(history: readonly HistoryLike[] | null | undefined): { at: string; note: string | null } | null {
+  const last = [...(history ?? [])].reverse().find(h => h.status === 'bounced')
+  return last ? { at: last.at, note: last.note ?? null } : null
+}
+
+/**
+ * The button that puts a closed cheque back to waiting. A bounced customer
+ * cheque is re-presented (banked again); one of ours that came back is
+ * re-issued; a cancelled one is simply reopened.
+ */
+export function reopenLabel(direction: ChequeDirection, from: ChequeStatus): string {
+  if (from === 'bounced') return direction === 'received' ? 'Re-present' : 'Re-issue'
+  return 'Reopen'
+}
+
+/** The history note a re-presented / re-issued cheque gets. */
+export function reopenNote(direction: ChequeDirection, from: ChequeStatus): string {
+  if (from !== 'bounced') return 'Reopened'
+  return direction === 'received' ? 'Re-presented after bouncing' : 'Re-issued after being returned'
+}
+
+export type DuplicateCheque = {
+  id: string
+  status: ChequeStatus
+  direction: ChequeDirection
+  chequeNumber: string
+  bankName: string
+  partyName: string
+  amount: number
+  chequeDate: string
+  bounceCount: number
+  lastBounce: { at: string; note: string | null } | null
+  /** A bounced cheque is the same paper coming back: it is re-presented, not added again. */
+  canRepresent: boolean
+}
+
+/** What to tell someone who enters a cheque that is already in the register. */
+export function duplicateChequeMessage(d: Pick<DuplicateCheque, 'status' | 'direction' | 'chequeNumber' | 'bankName' | 'lastBounce'>): string {
+  const what = `Cheque ${d.chequeNumber}${d.bankName ? ` from ${d.bankName}` : ''}`
+  if (d.status === 'bounced') {
+    const when = d.lastBounce ? ` on ${d.lastBounce.at.slice(0, 10)}` : ''
+    const why = d.lastBounce?.note ? ` (${d.lastBounce.note})` : ''
+    const verb = d.direction === 'received' ? 'bounced' : 'was returned'
+    return `${what} ${verb}${when}${why}. ${d.direction === 'received' ? 'Re-present' : 'Re-issue'} it instead of adding it again.`
+  }
+  return `${what} is already in the register as ${STATUS_LABEL[d.direction][d.status].toLowerCase()}.`
+}
+
+/**
+ * A customer whose cheques have bounced recently: how many bounces in the
+ * window (default 12 months) and the latest one. Name match ignores case and
+ * spacing. Received cheques only — it is a warning about who pays us.
+ */
+export function recentBounces(
+  cheques: readonly { direction: ChequeDirection; partyName: string; history: readonly HistoryLike[] }[],
+  partyName: string,
+  today: string,
+  months = 12,
+): { count: number; lastAt: string | null } {
+  const key = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
+  const who = key(partyName)
+  if (!who) return { count: 0, lastAt: null }
+  const since = new Date(`${today}T00:00:00Z`)
+  since.setUTCMonth(since.getUTCMonth() - months)
+  const from = since.toISOString()
+  let count = 0
+  let lastAt: string | null = null
+  for (const c of cheques) {
+    if (c.direction !== 'received' || key(c.partyName) !== who) continue
+    for (const h of c.history ?? []) {
+      if (h.status !== 'bounced' || h.at < from) continue
+      count++
+      if (!lastAt || h.at > lastAt) lastAt = h.at
+    }
+  }
+  return { count, lastAt }
+}

@@ -16,7 +16,7 @@ import prisma from '@/lib/prisma'
 import { requirePermission, withApiErrorHandling } from '@/lib/auth/api'
 import { putObject } from '@/lib/infra/object-store'
 import { logRejectedUpload, validateFileContent } from '@/lib/file-validation'
-import { validateChequeInput, type ChequeDirection } from '@/lib/cheques/cheque-rules'
+import { bounceCount, duplicateChequeMessage, lastBounce, validateChequeInput, type ChequeDirection, type ChequeStatus, type DuplicateCheque } from '@/lib/cheques/cheque-rules'
 import {
   CHEQUE_IMAGE_BUCKET,
   CHEQUE_IMAGE_MAX_BYTES,
@@ -86,10 +86,29 @@ export async function POST(request: Request) {
         bankName: { equals: bankName, mode: 'insensitive' },
         status: { not: 'cancelled' },
       },
-      select: { id: true },
+      select: { id: true, status: true, direction: true, chequeNumber: true, bankName: true, partyName: true, amount: true, chequeDate: true, history: true },
+      orderBy: { createdAt: 'desc' },
     })
     if (duplicate) {
-      return NextResponse.json({ error: `Cheque ${chequeNumber} is already in the register` }, { status: 409 })
+      // The same paper cheque. If it bounced, say so and offer to re-present
+      // the existing record (its history and invoice link carry on) instead
+      // of a dead end; anything else is a true duplicate.
+      const history = Array.isArray(duplicate.history) ? (duplicate.history as { at: string; status: ChequeStatus; note?: string }[]) : []
+      const status = duplicate.status as ChequeStatus
+      const info: DuplicateCheque = {
+        id: duplicate.id,
+        status,
+        direction: duplicate.direction === 'given' ? 'given' : 'received',
+        chequeNumber: duplicate.chequeNumber,
+        bankName: duplicate.bankName,
+        partyName: duplicate.partyName,
+        amount: Number(duplicate.amount),
+        chequeDate: duplicate.chequeDate.toISOString().slice(0, 10),
+        bounceCount: bounceCount(history),
+        lastBounce: lastBounce(history),
+        canRepresent: status === 'bounced',
+      }
+      return NextResponse.json({ error: duplicateChequeMessage(info), duplicate: info }, { status: 409 })
     }
 
     const id = randomUUID()

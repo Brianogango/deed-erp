@@ -17,7 +17,11 @@ import {
   chequeAlert,
   isStaleCheque,
   NEXT_STATUSES,
+  recentBounces,
+  reopenLabel,
+  reopenNote,
   type ChequeAlert,
+  type DuplicateCheque,
   type ChequeDirection,
   type ChequeStatus,
 } from '@/lib/cheques/cheque-rules'
@@ -38,6 +42,8 @@ type Cheque = {
   notes: string | null
   hasImage: boolean
   history: HistoryEntry[]
+  /** Times it bounced / was returned; re-presenting keeps the same record. */
+  bounceCount?: number
   alert: ChequeAlert
   /** Pays an invoice / bill on its date (lib/cheques/cheque-schedule.server.ts). */
   schedule?: { invoiceId: string; state: 'scheduled' | 'applied' | 'reversed' | 'skipped'; message: string | null; appliedAt: string | null }
@@ -137,14 +143,18 @@ export default function Cheques({ showToast }: { showToast: Toast }) {
     return true
   }).sort((a, b) => (statusFilter === 'open' ? a.chequeDate.localeCompare(b.chequeDate) : b.chequeDate.localeCompare(a.chequeDate))), [cheques, direction, statusFilter])
 
-  const move = async (cheque: Cheque, status: ChequeStatus, note?: string) => {
+  const move = async (cheque: Cheque, status: ChequeStatus, note?: string, extra?: { chequeDate?: string }) => {
     try {
+      // Back to waiting from bounced / cancelled: the history says why.
+      const reopening = status === 'pending' && cheque.status !== 'pending'
       await readJson(await fetch(`/api/cheques/${cheque.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status, note }),
+        body: JSON.stringify({ status, note: note || (reopening ? reopenNote(cheque.direction, cheque.status) : undefined), ...(extra?.chequeDate ? { chequeDate: extra.chequeDate } : {}) }),
       }))
-      showToast(`Cheque ${cheque.chequeNumber} marked ${STATUS_LABEL[cheque.direction][status].toLowerCase()}`, 'success')
+      showToast(reopening && cheque.status === 'bounced'
+        ? `Cheque ${cheque.chequeNumber} ${cheque.direction === 'received' ? 're-presented' : 're-issued'} — it is waiting again`
+        : `Cheque ${cheque.chequeNumber} marked ${STATUS_LABEL[cheque.direction][status].toLowerCase()}`, 'success')
       await load()
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not update the cheque', 'error')
@@ -174,7 +184,16 @@ export default function Cheques({ showToast }: { showToast: Toast }) {
     },
     {
       key: 'number', label: 'Cheque no.', priority: 1, width: '110px',
-      render: c => <span className="font-mono text-[11px] font-semibold text-primary-600">{c.chequeNumber}</span>,
+      render: c => (
+        <span className="flex flex-col gap-0.5">
+          <span className="font-mono text-[11px] font-semibold text-primary-600">{c.chequeNumber}</span>
+          {(c.bounceCount ?? 0) > 0 && (
+            <span className="w-fit whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-bold" style={{ background: 'var(--danger-bg)', color: 'var(--danger-text)' }}>
+              {c.direction === 'received' ? 'Bounced' : 'Returned'} {c.bounceCount}×
+            </span>
+          )}
+        </span>
+      ),
       accessor: c => `${c.chequeNumber} ${c.bankName} ${c.linkedRef ?? ''}`,
       exportValue: c => c.chequeNumber,
     },
@@ -301,7 +320,22 @@ export default function Cheques({ showToast }: { showToast: Toast }) {
       />
 
       {bulk && <BulkCheques showToast={showToast} initialFiles={bulk.files} onClose={() => setBulk(false)} onSaved={load} />}
-      {adding && <AddCheque showToast={showToast} onMany={files => { setAdding(false); setBulk({ files }) }} onClose={() => setAdding(false)} onSaved={async () => { setAdding(false); await load() }} />}
+      {adding && (
+        <AddCheque
+          showToast={showToast}
+          cheques={cheques}
+          onMany={files => { setAdding(false); setBulk({ files }) }}
+          onClose={() => setAdding(false)}
+          onSaved={async () => { setAdding(false); await load() }}
+          onOpenExisting={id => { setAdding(false); const c = cheques.find(x => x.id === id); if (c) setSelected(c) }}
+          onRepresent={async (id, chequeDate) => {
+            const c = cheques.find(x => x.id === id)
+            if (!c) return
+            await move(c, 'pending', undefined, chequeDate && chequeDate !== c.chequeDate ? { chequeDate } : undefined)
+            setAdding(false)
+          }}
+        />
+      )}
       {selected && <ChequeDetail cheque={selected} now={now} onClose={() => setSelected(null)} onMove={move} />}
     </div>
   )
@@ -311,19 +345,21 @@ function ChequeDetail({ cheque, now, onClose, onMove }: {
   cheque: Cheque
   now: string
   onClose: () => void
-  onMove: (cheque: Cheque, status: ChequeStatus, note?: string) => Promise<void>
+  onMove: (cheque: Cheque, status: ChequeStatus, note?: string, extra?: { chequeDate?: string }) => Promise<void>
 }) {
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
+  // Re-presenting a bounced cheque: the customer may have agreed a new date to bank it.
+  const [newDate, setNewDate] = useState('')
   const next = NEXT_STATUSES[cheque.status]
   const run = async (status: ChequeStatus) => {
     setBusy(true)
-    await onMove(cheque, status, note.trim() || undefined)
+    await onMove(cheque, status, note.trim() || undefined, status === 'pending' && newDate && newDate !== cheque.chequeDate ? { chequeDate: newDate } : undefined)
     setBusy(false)
     setNote('')
   }
   const label = (status: ChequeStatus) => {
-    if (status === 'pending') return 'Reopen'
+    if (status === 'pending') return reopenLabel(cheque.direction, cheque.status)
     if (status === 'deposited') return cheque.direction === 'received' ? 'Mark banked' : 'Mark presented'
     if (status === 'cleared') return 'Mark cleared'
     if (status === 'bounced') return cheque.direction === 'received' ? 'Mark bounced' : 'Mark returned'
@@ -356,9 +392,15 @@ function ChequeDetail({ cheque, now, onClose, onMove }: {
         {next.length > 0 && (
           <div className="flex flex-col gap-2 border-t pt-3" style={{ borderColor: 'var(--border-lt)' }}>
             <label className="flex flex-col gap-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wide text-t4">Note (required to bounce or cancel)</span>
-              <input className="form-input text-[12px]" value={note} onChange={e => setNote(e.target.value)} placeholder="e.g. Insufficient funds" />
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-t4">{cheque.status === 'bounced' || cheque.status === 'cancelled' ? 'Note (optional)' : 'Note (required to bounce or cancel)'}</span>
+              <input className="form-input text-[12px]" value={note} onChange={e => setNote(e.target.value)} placeholder={cheque.status === 'bounced' ? 'e.g. Customer says funds are in now' : 'e.g. Insufficient funds'} />
             </label>
+            {cheque.status === 'bounced' && (
+              <label className="flex flex-col gap-1">
+                <span className="text-[10px] font-semibold uppercase tracking-wide text-t4">New date to bank it (optional)</span>
+                <input className="form-input text-[12px]" type="date" value={newDate} onChange={e => setNewDate(e.target.value)} />
+              </label>
+            )}
             <div className="flex flex-wrap gap-2">
               {next.map(status => (
                 <button key={status} type="button" disabled={busy}
@@ -373,7 +415,16 @@ function ChequeDetail({ cheque, now, onClose, onMove }: {
   )
 }
 
-function AddCheque({ showToast, onClose, onSaved, onMany }: { showToast: Toast; onClose: () => void; onSaved: () => Promise<void>; onMany: (files: File[]) => void }) {
+function AddCheque({ showToast, onClose, onSaved, onMany, cheques, onOpenExisting, onRepresent }: {
+  showToast: Toast; onClose: () => void; onSaved: () => Promise<void>; onMany: (files: File[]) => void
+  /** The register, to warn about a customer whose cheques have bounced before. */
+  cheques: Cheque[]
+  onOpenExisting: (id: string) => void
+  /** Re-present a bounced cheque instead of adding it again (optionally with a new date). */
+  onRepresent: (id: string, chequeDate?: string) => Promise<void>
+}) {
+  // The number entered is already in the register (bounced, or a true duplicate).
+  const [dup, setDup] = useState<DuplicateCheque | null>(null)
   const [form, setForm] = useState({ ...EMPTY_FORM, receivedDate: today() })
   const [image, setImage] = useState<{ base64: string; mimeType: string; previewUrl: string } | null>(null)
   const [scan, setScan] = useState<Scan | null>(null)
@@ -474,6 +525,12 @@ function AddCheque({ showToast, onClose, onSaved, onMany }: { showToast: Toast; 
   }
 
   const stale = form.chequeDate && isStaleCheque(form.chequeDate, today())
+  // A different number, bank or direction is a different cheque: drop the notice.
+  useEffect(() => { setDup(null) }, [form.chequeNumber, form.bankName, form.direction])
+  const bouncer = useMemo(
+    () => (form.direction === 'received' ? recentBounces(cheques, form.partyName, today()) : { count: 0, lastAt: null }),
+    [cheques, form.direction, form.partyName],
+  )
   const alert = form.chequeDate ? chequeAlert({ status: 'pending', chequeDate: form.chequeDate }, today()) : null
 
   // Dated ahead: it pays its document on that date (lib/cheques/cheque-schedule.server.ts), not today.
@@ -484,8 +541,9 @@ function AddCheque({ showToast, onClose, onSaved, onMany }: { showToast: Toast; 
     if (schedule && linkedDocs.length > 1) { showToast('A post-dated cheque pays one document on its date — keep one, or add a cheque for each', 'error'); return }
     if (schedule && !payBankId) { showToast('Pick the bank account the cheque goes through', 'error'); return }
     setSaving(true)
+    setDup(null)
     try {
-      await readJson(await fetch('/api/cheques', {
+      const res = await fetch('/api/cheques', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -501,7 +559,13 @@ function AddCheque({ showToast, onClose, onSaved, onMany }: { showToast: Toast; 
           imageType: image?.mimeType,
           ...(schedule ? { scheduleInvoiceId: linkedDocs[0].id, bankAccountId: payBankId } : {}),
         }),
-      }))
+      })
+      if (res.status === 409) {
+        const payload = await res.json().catch(() => null) as { error?: string; duplicate?: DuplicateCheque } | null
+        if (payload?.duplicate) { setDup(payload.duplicate); return }
+        throw new Error(payload?.error || 'This cheque is already in the register')
+      }
+      await readJson(res)
       showToast(schedule ? `Cheque ${form.chequeNumber} added — it pays ${linkedDocs[0].ref} on ${form.chequeDate}` : `Cheque ${form.chequeNumber} added`, 'success')
       if (linkedDocs.length && recordPayment && !schedule) {
         const failed: string[] = []
@@ -690,12 +754,38 @@ function AddCheque({ showToast, onClose, onSaved, onMany }: { showToast: Toast; 
           </div>
         )}
 
+        {bouncer.count > 0 && (
+          <p className="rounded-lg px-3 py-2 text-[11px]" style={{ background: 'var(--warning-bg)', color: 'var(--warning-text)' }} role="note">
+            {form.partyName.trim()} has had {bouncer.count === 1 ? 'a cheque' : `${bouncer.count} cheques`} bounce in the last 12 months
+            {bouncer.lastAt ? ` (latest ${fmtDate(bouncer.lastAt.slice(0, 10))})` : ''}. Consider waiting for it to clear before releasing goods.
+          </p>
+        )}
         {stale && <p className="rounded-lg bg-red-50 px-3 py-2 text-[11px] text-red-700">This cheque is over six months old, so the bank will treat it as stale.</p>}
+        {dup && (
+          <div className="flex flex-col gap-2 rounded-lg px-3 py-2.5 text-[12px]" role="alert"
+            style={dup.canRepresent ? { background: 'var(--warning-bg)', color: 'var(--warning-text)' } : { background: 'var(--danger-bg)', color: 'var(--danger-text)' }}>
+            <p className="m-0">
+              {dup.canRepresent
+                ? <>Cheque <b className="font-mono">{dup.chequeNumber}</b>{dup.bankName ? ` from ${dup.bankName}` : ''} is already in the register: it {dup.direction === 'received' ? 'bounced' : 'was returned'}{dup.lastBounce ? ` on ${fmtDate(dup.lastBounce.at.slice(0, 10))}` : ''}{dup.lastBounce?.note ? ` (${dup.lastBounce.note})` : ''}{dup.bounceCount > 1 ? `, ${dup.bounceCount} times so far` : ''}. {dup.direction === 'received' ? 'Re-present it' : 'Re-issue it'} to bank the same cheque again; its history and invoice stay with it.</>
+                : <>Cheque <b className="font-mono">{dup.chequeNumber}</b>{dup.bankName ? ` from ${dup.bankName}` : ''} is already in the register as <b>{STATUS_LABEL[dup.direction][dup.status].toLowerCase()}</b>, {fmtKes(dup.amount)} {dup.direction === 'received' ? 'from' : 'to'} {dup.partyName}.</>}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {dup.canRepresent && (
+                <button type="button" className="btn-primary text-[12px]" disabled={saving}
+                  onClick={async () => { setSaving(true); try { await onRepresent(dup.id, form.chequeDate || undefined) } finally { setSaving(false) } }}>
+                  {dup.direction === 'received' ? 'Re-present' : 'Re-issue'} cheque {dup.chequeNumber}{form.chequeDate && form.chequeDate !== dup.chequeDate ? ` dated ${fmtDate(form.chequeDate)}` : ''}
+                </button>
+              )}
+              <button type="button" className="btn-secondary text-[12px]" onClick={() => onOpenExisting(dup.id)}>Open the existing cheque</button>
+            </div>
+          </div>
+        )}
         {alert === 'overdue' && !stale && <p className="rounded-lg bg-amber-50 px-3 py-2 text-[11px] text-amber-900">The date on this cheque has already passed{form.direction === 'received' ? ' — it can be banked now' : ''}.</p>}
 
         <div className="flex justify-end gap-2">
           <button type="button" className="btn-secondary text-[12px]" onClick={onClose}>Cancel</button>
-          <button type="button" className="btn-primary text-[12px]" disabled={saving || scanning} onClick={save}>{saving ? 'Saving…' : 'Add cheque'}</button>
+          {/* While the number is already in the register, the notice above holds the next step. */}
+          {!dup && <button type="button" className="btn-primary text-[12px]" disabled={saving || scanning} onClick={save}>{saving ? 'Saving…' : 'Add cheque'}</button>}
         </div>
       </div>
     </Modal>
