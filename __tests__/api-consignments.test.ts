@@ -113,6 +113,9 @@ describe('buying a consigned device', () => {
     expect(po.notes).toContain('5CG7281XYZ')
     expect(po.notes).toContain('no accessories')
     expect(po.items.create).toHaveLength(1)
+    // The serial rides on the order line, so the goods receipt starts with it filled in.
+    expect(po.items.create[0].screenExtras).toMatchObject({ importedSerials: ['5CG7281XYZ'] })
+    expect(po.items.create[0].screenExtras.specs).toContain('Condition: A')
     const update = mockPrisma.consignmentDevice.update.mock.calls[0][0].data
     expect(update).toMatchObject({ status: 'purchased', purchasePrice: 42000, purchaseOrderId: 'po-1' })
     expect((await res.json()).purchaseOrder.ref).toBe('PO/2026/0301')

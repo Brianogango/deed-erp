@@ -276,3 +276,49 @@ export function summariseConsignments(devices: ConsignmentDevice[]): Consignment
   }
   return Array.from(byVendor.values()).sort((a, b) => b.atShop - a.atShop)
 }
+
+
+// ── Carrying the serial from the register to the goods receipt ─────────────
+
+/** How a consignment purchase order's notes begin; the serial follows. */
+export const CONSIGNMENT_PO_NOTE = 'Consignment purchase — SN '
+
+const norm = (s: string) => s.trim().toUpperCase()
+
+/**
+ * The serial a consignment purchase order is for, read from its notes. Orders
+ * raised before the serial went on the line itself only carry it here.
+ */
+export function consignmentSerialFromNotes(notes: string | null | undefined): string | null {
+  if (!notes) return null
+  const at = notes.indexOf(CONSIGNMENT_PO_NOTE)
+  if (at < 0) return null
+  const sn = notes.slice(at + CONSIGNMENT_PO_NOTE.length).match(/^[^\s,]+/)?.[0]?.replace(/\.$/, '')
+  return sn ? sn : null
+}
+
+/**
+ * The serials a goods-receipt line should start with: the ones pre-loaded on
+ * the purchase-order line, or, for a one-machine consignment order raised
+ * before that, the serial in the order's notes.
+ */
+export function expectedReceiptSerials(
+  line: { importedSerials?: string[] | null; qtyExpected: number },
+  order: { notes?: string | null; lineCount: number },
+): string[] {
+  const pre = (line.importedSerials ?? []).filter(Boolean)
+  if (pre.length) return pre.slice(0, line.qtyExpected)
+  const sn = order.lineCount === 1 && line.qtyExpected === 1 ? consignmentSerialFromNotes(order.notes) : null
+  return sn ? [sn] : []
+}
+
+/** Expected serials that were not received, and received serials nobody expected (case-insensitive). */
+export function serialMismatch(expected: string[], received: string[]): { missing: string[]; unexpected: string[] } {
+  if (!expected.length) return { missing: [], unexpected: [] }
+  const got = new Set(received.map(norm))
+  const want = new Set(expected.map(norm))
+  return {
+    missing: expected.filter(s => !got.has(norm(s))),
+    unexpected: received.filter(s => !want.has(norm(s))),
+  }
+}

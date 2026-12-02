@@ -23,6 +23,7 @@ import POFormView from './purchase/POFormView'
 import { readGuardedImageAsDataUrl, validateImageUpload } from '@/lib/client-image-guard'
 import { ScanInputRow } from '@/components/BarcodeScanner'
 import { describeGrnSerialMerge, mergeGrnSerials, parseGrnSerialList } from '@/lib/purchase/grn-serials'
+import { expectedReceiptSerials, serialMismatch } from '@/lib/inventory/consignment'
 import { useUrlQueryState, useUrlRecordId, useUrlUiState } from '@/hooks/useUrlRecordId'
 import {
   filterPurchaseOrders,
@@ -220,6 +221,8 @@ function PurchaseContent() {
   const [billRequestPoId,      setBillRequestPoId]      = useState<string | null>(null)
   const [isValidatingReceipt,  setIsValidatingReceipt]  = useState(false)
   const [showValidateReview,   setShowValidateReview]   = useState(false)
+  /** Serials each receipt line was expected to arrive with (by order line), to flag a swapped machine. */
+  const [expectedSerials,      setExpectedSerials]      = useState<Record<string, string[]>>({})
   const [receiptOrigin,        setReceiptOrigin]        = useState<'list' | 'po'>('list')
   const [grnLines,             setGrnLines]             = useState<Receipt['lines']>([])
   const [destLocation,         setDestLocation]         = useState<LocationId | ''>('')
@@ -591,15 +594,17 @@ function PurchaseContent() {
   // ── GRN ────────────────────────────────────────────────────────────────────
   const hydrateReceive = (draft: Receipt) => {
     const preSpecs: Record<string, string> = {}
+    const order = purchaseOrders.find(p => p.id === draft.poId)
+    const expected: Record<string, string[]> = {}
     const preLines = draft.lines.map(l => {
-      const preSerials = (l.importedSerials ?? []).slice(0, l.qtyExpected)
+      // Serials pre-loaded on the order line (imports, vendor devices bought
+      // from the shop floor), or the vendor device's serial on older orders.
+      const preSerials = expectedReceiptSerials(l, { notes: order?.notes, lineCount: draft.lines.length })
+      if (preSerials.length) expected[l.poLineId ?? l.productId] = preSerials
+      if (l.specs) preSerials.forEach(s => { preSpecs[s] = l.specs! })
       return { ...l, qtyReceived: l.qtyReceived || l.qtyExpected, serials: l.serials.length ? l.serials : preSerials }
     })
-    draft.lines.forEach(l => {
-      if (l.specs && l.importedSerials) {
-        l.importedSerials.forEach(s => { preSpecs[s] = l.specs! })
-      }
-    })
+    setExpectedSerials(expected)
     setActiveReceiptId(draft.id)
     setGrnLines(preLines)
     // Destination is a per-receipt choice; the draft's stored value is the
@@ -1244,6 +1249,20 @@ function PurchaseContent() {
                   </div>
                 ))}
               </div>
+              {grnLines.map(line => {
+                const want = expectedSerials[line.poLineId ?? line.productId] ?? []
+                const { missing, unexpected } = serialMismatch(want, line.serials)
+                if (!missing.length || !unexpected.length) return null
+                return (
+                  <div key={`mismatch-${line.poLineId ?? line.productId}`} className="rounded-lg p-3 text-xs flex gap-2 items-start" style={{ background: 'var(--danger-bg)', color: 'var(--danger-text)' }} role="alert">
+                    <Fa icon={faTriangleExclamation} style={{ marginTop: 2 }} aria-hidden="true" />
+                    <span>
+                      <b>{line.productName}:</b> the order is for serial <b className="font-mono">{missing.join(', ')}</b>, but <b className="font-mono">{unexpected.join(', ')}</b> is being received.
+                      Check the machine: the vendor may have swapped it. Go back to correct the serial, or confirm if this is the machine you agreed to buy.
+                    </span>
+                  </div>
+                )
+              })}
               <div className="rounded-lg p-3 text-xs" style={{ background: 'var(--warning-bg)', color: 'var(--warning-text)' }}>
                 This will update inventory, valuation and the purchase-order balance. The validated receipt cannot be edited directly afterward.
               </div>
