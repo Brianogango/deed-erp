@@ -9,7 +9,7 @@ export type CustomerCreditLike = {
   ref?: string
   customerId?: string
   customerName?: string
-  sourceType?: 'invoice' | 'buyback'
+  sourceType?: 'invoice' | 'buyback' | 'overpayment'
   sourceInvoiceRef?: string
   sourceBuyBackRef?: string
   amount?: number
@@ -63,6 +63,7 @@ export function customerCreditSourceLabel(credit: CustomerCreditLike): string {
   if (credit.sourceType === 'buyback' || credit.sourceBuyBackRef) {
     return credit.sourceBuyBackRef ? `Buy-back ${credit.sourceBuyBackRef}` : 'Buy-back'
   }
+  if (credit.sourceType === 'overpayment') return credit.sourceInvoiceRef ? `Overpaid on ${credit.sourceInvoiceRef}` : 'Overpayment'
   if (credit.sourceInvoiceRef) return `Invoice ${credit.sourceInvoiceRef}`
   const notes = String(credit.notes ?? '').trim()
   return notes || 'Credit note'

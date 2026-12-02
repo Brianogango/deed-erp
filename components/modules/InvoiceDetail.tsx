@@ -186,6 +186,8 @@ export default function InvoiceDetail() {
   // it is listed (and can be reversed) all the same.
   const [serverPayments, setServerPayments] = useState<Array<{ id: string; amount: string | number; paymentMethod: string; reference: string | null; paidAt: string }>>([])
   const [payAmount, setPayAmount] = useState('')
+  /** More than is due: keep the extra as credit (default) or record only the balance (the extra was handed back). */
+  const [keepExcess, setKeepExcess] = useState(true)
   const [payMethod, setPayMethod] = useState('')
   // Paying by cheque: the cheque details, so it goes into the cheque register too.
   const [chequeNumber, setChequeNumber] = useState('')
@@ -341,6 +343,19 @@ export default function InvoiceDetail() {
   }, [showPayModal, contacts, invoice?.partnerId])
 
   const [paidRiderJob, setPaidRiderJob] = useState<DeliveryJob | null>(null)
+  // Credit with a bill's supplier from paying earlier bills by more than they owed.
+  const [supplierCredit, setSupplierCredit] = useState(0)
+  const supplierCreditBillId = invoice && invoice.type === 'vendor_bill' && invoiceDocState(invoice.status) === 'posted'
+    && Number(invoice.total) > Number(invoice.amountPaid ?? 0) ? invoice.id : null
+  useEffect(() => {
+    if (!supplierCreditBillId) { setSupplierCredit(0); return }
+    let alive = true
+    fetch(`/api/invoices/${supplierCreditBillId}/apply-advance`, { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => { if (alive) setSupplierCredit(Number(d?.supplierCredit) || 0) })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [supplierCreditBillId])
   if (!mounted) return <ModuleSkeleton />
 
   if (!invoice && !lookupReady) return <ModuleSkeleton />
@@ -558,7 +573,10 @@ export default function InvoiceDetail() {
       }
       return
     }
-    const paid = receiving ? await registerPayment(invoice.id, applied, payMethod, payBankAccountId || undefined, reference, payDate) : true
+    const excess = financePaymentPreview(payAmount, balance).isOverpayment && keepExcess
+    const paid = receiving
+      ? await registerPayment(invoice.id, excess ? Number(payAmount) : applied, payMethod, payBankAccountId || undefined, reference, payDate, excess ? { excess: 'credit' } : undefined)
+      : true
     if (paid && withheld > 0 && wht.kind) {
       const recorded = await registerPayment(invoice.id, withheld, wht.kind, undefined, wht.certificate.trim(), payDate)
       if (!recorded && receiving) showToast(`The receipt was recorded, but not the ${WITHHOLDING_KINDS[wht.kind].label.toLowerCase()} — record it again with amount received 0`, 'error')
@@ -574,7 +592,8 @@ export default function InvoiceDetail() {
         chequeNumber: chequeNumber.trim(),
         bankName: direction === 'given' ? (ourBank?.bankName || ourBank?.name || chequeBank.trim()) : chequeBank.trim(),
         partyName: invoice.partnerName,
-        amount: applied,
+        // The register holds the amount written on the cheque.
+        amount: excess ? Number(payAmount) : applied,
         chequeDate: chequeDate || payDate,
         receivedDate: payDate,
         linkedType: chequeLinkedType(invoice.type),
@@ -625,7 +644,7 @@ export default function InvoiceDetail() {
       }
       const receipt = settled.mpesaReceipt || settled.checkoutRequestId
       setPayReference(receipt)
-      registerPayment(invoice.id, Math.min(amount, balance), 'mpesa', payBankAccountId || undefined, receipt, payDate)
+      registerPayment(invoice.id, amount > balance && keepExcess ? amount : Math.min(amount, balance), 'mpesa', payBankAccountId || undefined, receipt, payDate, amount > balance && keepExcess ? { excess: 'credit' } : undefined)
       setShowPayModal(false)
       setPayAmount('')
       setPayReference('')
@@ -763,22 +782,34 @@ export default function InvoiceDetail() {
   // The credit note this document raised when it was cancelled, if any — named
   // in the restore confirmation so nobody is surprised by it being voided.
   const creditFromThisInvoice = (customerCredits ?? []).find(
-    (c: { sourceInvoiceId?: string; status?: string }) => c.sourceInvoiceId === invoice.id && c.status !== 'void',
+    // A credit from overpaying this invoice is the customer's money, not a credit note on it.
+    (c: { sourceInvoiceId?: string; status?: string; sourceType?: string }) => c.sourceInvoiceId === invoice.id && c.status !== 'void' && c.sourceType !== 'overpayment',
   )
 
   // A bill on an order paid before delivery: use the advance on it
   // (normally done when the bill is confirmed; this catches a later advance).
-  const applyAdvance = async () => {
+  // With supplier credit: also what we overpaid this supplier on earlier bills.
+  const applyAdvance = async (includeSupplierCredit = false) => {
     try {
-      const r = await fetch(`/api/invoices/${invoice.id}/apply-advance`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+      const r = await fetch(`/api/invoices/${invoice.id}/apply-advance`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ includeSupplierCredit }) })
       const d = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(d.error || d.message || 'Could not apply the advance')
-      showToast(Number(d.applied) > 0 ? `${fmtKes(Number(d.applied))} paid from the advance` : 'No advance left on this order to use', Number(d.applied) > 0 ? 'success' : 'info')
+      showToast(Number(d.applied) > 0
+        ? `${fmtKes(Number(d.applied))} paid from ${includeSupplierCredit ? 'the supplier credit' : 'the advance'}`
+        : includeSupplierCredit ? 'No supplier credit left to use' : 'No advance left on this order to use', Number(d.applied) > 0 ? 'success' : 'info')
+      if (includeSupplierCredit) setSupplierCredit(c => Math.max(0, c - Number(d.applied || 0)))
     } catch (e) {
       showToast(e instanceof Error ? e.message : 'Could not apply the advance', 'error')
     }
   }
+  const billOwes = invoice.type === 'vendor_bill' && invoiceDocState(invoice.status) === 'posted' && Number(invoice.total) > Number(invoice.amountPaid ?? 0)
   const moreActions = [
+    {
+      id: 'apply-supplier-credit',
+      label: `Apply supplier credit (${fmtKes(Math.min(supplierCredit, Math.max(0, Number(invoice.total) - Number(invoice.amountPaid ?? 0))))})`,
+      onClick: () => { void applyAdvance(true) },
+      hidden: !canManageFinance || !billOwes || supplierCredit <= 0,
+    },
     {
       id: 'apply-advance',
       label: 'Apply advance payment',
@@ -1806,11 +1837,28 @@ export default function InvoiceDetail() {
               <Input type="date" value={payDate} onChange={setPayDate} />
             </Field>
 
-            <Field label={`${invoice.type === 'customer_invoice' ? 'Amount received' : 'Amount paid'} (max ${fmtKes(balance)})`}>
+            <Field label={`${invoice.type === 'customer_invoice' ? 'Amount received' : 'Amount paid'} (due ${fmtKes(balance)})`}>
               <Input type="number" value={payAmount} onChange={setPayAmount} placeholder="0.00" />
               {/* One line: what is left once this is recorded. */}
               {overpay ? (
-                <p className="mt-1 text-[11px] font-semibold text-amber-600">More than is due — {fmtKes(balance)} will be recorded</p>
+                <div className="mt-2 flex flex-col gap-1.5 rounded-lg px-3 py-2 text-[11px]" style={{ background: 'var(--warning-bg)', color: 'var(--warning-text)' }} role="radiogroup" aria-label="The extra amount">
+                  <p className="m-0 font-semibold">
+                    {fmtKes(Number(payAmount) - balance)} more than is due. {fmtKes(balance)} settles this {docLabel.toLowerCase()}; the extra:
+                  </p>
+                  <label className="flex items-start gap-2">
+                    <input type="radio" name="excess" checked={keepExcess} onChange={() => setKeepExcess(true)} />
+                    <span>
+                      <b>Keep {fmtKes(Number(payAmount) - balance)} as credit for {invoice.partnerName || (invoice.type === 'vendor_bill' ? 'the supplier' : 'the customer')}</b>
+                      {invoice.type === 'vendor_bill'
+                        ? ' — used on their next bill (Apply supplier credit)'
+                        : ' — used on their next invoice (Apply credit), or refunded'}
+                    </span>
+                  </label>
+                  <label className="flex items-start gap-2">
+                    <input type="radio" name="excess" checked={!keepExcess} onChange={() => setKeepExcess(false)} />
+                    <span>Record only {fmtKes(balance)} — the extra was {invoice.type === 'vendor_bill' ? 'returned to us' : 'given back as change'}</span>
+                  </label>
+                </div>
               ) : (paying + withheld) > 0 && (
                 <p className={`mt-1 text-[11px] font-semibold ${balance - paying - withheld <= 0 ? 'text-emerald-600' : 'text-[var(--text-3)]'}`} aria-live="polite">
                   {balance - paying - withheld <= 0

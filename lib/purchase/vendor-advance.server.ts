@@ -12,7 +12,7 @@ import { ensureTemplateAccounts } from '@/lib/accounting/ensure-template-account
 import { notifyStoreKeysChanged } from '@/lib/server-store'
 import {
   ADVANCE_APPLIED_TYPE, ADVANCE_REFUND_TYPE, ADVANCE_TYPE,
-  advanceIdFromRefundNote, advanceNote, advanceOpen, planAdvanceApplication, poIdFromAdvanceNote, refundNote,
+  advanceIdFromRefundNote, advanceNote, advanceOpen, planAdvanceApplication, poIdFromAdvanceNote, refundNote, supplierIdFromAdvanceNote,
   type AdvanceSummary,
 } from './vendor-advance-core'
 
@@ -61,6 +61,45 @@ export async function loadAdvances(db: Db, poIds?: string[]): Promise<AdvanceSum
       reference: r.reference,
     }
   })
+}
+
+/**
+ * Credit with a supplier from paying a bill by more than it owed
+ * (app/api/invoices/[id]/payments, excess 'credit'): usable on any of that
+ * supplier's bills. Same postings as an order advance, without the order.
+ */
+export async function loadSupplierCredits(db: Db, supplierId: string): Promise<(AdvanceSummary & { billRef: string | null })[]> {
+  const rows = await db.payment.findMany({
+    where: { paymentType: ADVANCE_TYPE, isVoided: false, partnerId: supplierId, notes: { startsWith: 'supplier:' } },
+    include: { allocations: { where: { reversedAt: null }, select: { amount: true } } },
+    orderBy: { paidAt: 'asc' },
+  })
+  if (!rows.length) return []
+  const refunds = await db.payment.findMany({
+    where: { paymentType: ADVANCE_REFUND_TYPE, isVoided: false, notes: { startsWith: 'advance:' } },
+    select: { amount: true, notes: true },
+  })
+  const refundedBy = new Map<string, number>()
+  for (const r of refunds) {
+    const id = advanceIdFromRefundNote(r.notes)
+    if (id) refundedBy.set(id, money((refundedBy.get(id) ?? 0) + Number(r.amount)))
+  }
+  return rows.filter(r => supplierIdFromAdvanceNote(r.notes) === supplierId).map(r => {
+    const applied = money(r.allocations.reduce((s, a) => s + Number(a.amount), 0))
+    const refunded = refundedBy.get(r.id) ?? 0
+    return {
+      id: r.id, poId: '', billRef: r.externalReference ?? null,
+      amount: money(r.amount), applied, refunded,
+      open: advanceOpen(Number(r.amount), applied, refunded),
+      paidAt: r.paidAt.toISOString(), method: String(r.paymentMethod), reference: r.reference,
+    }
+  })
+}
+
+/** What a supplier's bills can still use: open order advances aside, the credit from overpaying them. */
+export async function supplierCreditOpen(db: Db, supplierId: string | null | undefined): Promise<number> {
+  if (!supplierId) return 0
+  return money((await loadSupplierCredits(db, supplierId)).reduce((s, a) => s + a.open, 0))
 }
 
 /**
@@ -171,23 +210,32 @@ export async function recordAdvance(input: {
  * Use an order's open advances on its bill: Dr Payables / Cr Advances to
  * Suppliers, recorded as a payment on the bill. Nothing when there is none.
  */
-export async function applyAdvancesToBill(billId: string, actorId: string) {
+export async function applyAdvancesToBill(billId: string, actorId: string, opts: { includeSupplierCredit?: boolean } = {}) {
   const bill = await prisma.invoice.findUnique({ where: { id: billId } })
   if (!bill) fail('Bill not found', 404)
   if (bill.documentType !== 'vendor_bill' || Number(bill.totalAmount) <= 0) fail('Pick a supplier bill', 400)
-  if (!bill.purchaseOrderId) return { applied: 0, billRef: bill.invoiceNumber }
   if (!isPayableInvoiceStatus(String(bill.status))) fail('Confirm the bill first')
   if (bill.paymentBlocked) fail('Payments are blocked on this bill')
   const owed = money(Number(bill.totalAmount) - Number(bill.amountPaid))
   if (owed <= 0) return { applied: 0, billRef: bill.invoiceNumber }
-  const advances = (await loadAdvances(prisma, [bill.purchaseOrderId])).filter(a => a.open > 0)
-  const plan = planAdvanceApplication(owed, advances)
+  // The order's own advances first, then credit from overpaying this supplier before.
+  const fromOrder = bill.purchaseOrderId ? (await loadAdvances(prisma, [bill.purchaseOrderId])).filter(a => a.open > 0) : []
+  // Supplier credit is used when someone chooses to (the bill's action), never automatically on confirming.
+  const fromSupplier = opts.includeSupplierCredit && bill.clientId ? (await loadSupplierCredits(prisma, bill.clientId)).filter(a => a.open > 0) : []
+  const plan = [
+    ...planAdvanceApplication(owed, fromOrder),
+  ]
+  const leftAfterOrder = money(owed - plan.reduce((s, p) => s + p.amount, 0))
+  plan.push(...planAdvanceApplication(leftAfterOrder, fromSupplier))
   if (!plan.length) return { applied: 0, billRef: bill.invoiceNumber }
+  const overpaidOn = new Map(fromSupplier.map(a => [a.id, a.billRef]))
   const when = new Date()
   const lock = await checkFiscalLock(when)
   if (!lock.ok) fail(lock.error ?? 'That period is locked', lock.status ?? 409)
-  const po = await prisma.purchaseOrder.findUnique({ where: { id: bill.purchaseOrderId }, select: { poNumber: true } })
+  const po = bill.purchaseOrderId ? await prisma.purchaseOrder.findUnique({ where: { id: bill.purchaseOrderId }, select: { poNumber: true } }) : null
   const poRef = po?.poNumber ?? 'the order'
+  // Where each step's money came from, for the payment and journal wording.
+  const source = (id: string) => overpaidOn.has(id) ? `Credit from overpaying ${overpaidOn.get(id) ?? 'an earlier bill'}` : `Advance ${poRef}`
 
   const total = await prisma.$transaction(async tx => {
     let sum = 0
@@ -200,11 +248,11 @@ export async function applyAdvancesToBill(billId: string, actorId: string) {
           partnerId: bill.clientId,
           currencyCode: bill.currencyCode,
           paymentMethod: 'credit' as never,
-          reference: `Advance ${poRef}`.slice(0, 80),
-          externalReference: poRef,
+          reference: source(step.id).slice(0, 80),
+          externalReference: overpaidOn.has(step.id) ? overpaidOn.get(step.id) ?? null : poRef,
           reconciliationStatus: 'not_applicable',
           paidAt: when,
-          notes: `method:vendor_advance · Advance paid on ${poRef} used on ${bill.invoiceNumber}`,
+          notes: `method:vendor_advance · ${source(step.id)} used on ${bill.invoiceNumber}`,
           createdById: actorId,
         },
       })
@@ -212,7 +260,7 @@ export async function applyAdvancesToBill(billId: string, actorId: string) {
         ref: `JRN/VADA/${bill.invoiceNumber}/${p.id.slice(0, 8)}`.slice(0, 80),
         journalCode: 'MISC',
         date: when,
-        description: `Advance on ${poRef} applied to ${bill.invoiceNumber}`,
+        description: `${source(step.id)} applied to ${bill.invoiceNumber}`,
         sourceType: 'payment',
         sourceId: p.id,
         invoiceId: bill.id,
@@ -220,7 +268,7 @@ export async function applyAdvancesToBill(billId: string, actorId: string) {
         createdById: actorId,
         lines: [
           { accountLabel: labelForRole('ap'), label: `${bill.invoiceNumber} settled by advance`, debit: step.amount, credit: 0, partnerId: bill.clientId },
-          { accountLabel: labelForRole('supplier_advances'), label: `Advance on ${poRef} used`, debit: 0, credit: step.amount, partnerId: bill.clientId },
+          { accountLabel: labelForRole('supplier_advances'), label: `${source(step.id)} used`, debit: 0, credit: step.amount, partnerId: bill.clientId },
         ],
       })
       await tx.payment.update({ where: { id: p.id }, data: { journalId: journal.id, postingStatus: 'posted' } })
@@ -245,7 +293,10 @@ export async function refundAdvance(input: {
   const advance = await prisma.payment.findUnique({ where: { id: input.advanceId } })
   if (!advance || advance.paymentType !== ADVANCE_TYPE || advance.isVoided) fail('Advance not found', 404)
   const poId = poIdFromAdvanceNote(advance.notes)
-  const summary = (await loadAdvances(prisma, poId ? [poId] : undefined)).find(a => a.id === advance.id)
+  const supplierId = supplierIdFromAdvanceNote(advance.notes)
+  const summary = supplierId
+    ? (await loadSupplierCredits(prisma, supplierId)).find(a => a.id === advance.id)
+    : (await loadAdvances(prisma, poId ? [poId] : undefined)).find(a => a.id === advance.id)
   const open = summary?.open ?? 0
   if (open <= 0) fail('Nothing of this advance is left to refund')
   const amount = money(Math.min(Number(input.amount) || open, open))

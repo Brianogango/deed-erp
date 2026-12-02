@@ -194,7 +194,7 @@ export interface CustomerCredit {
   customerId: string
   customerName: string
   /** Invoice credit notes vs buy-back "Add as credit". Older rows omit this and are invoice-sourced. */
-  sourceType?: 'invoice' | 'buyback'
+  sourceType?: 'invoice' | 'buyback' | 'overpayment'
   sourceInvoiceId?: string
   sourceInvoiceRef?: string
   /** Set when the credit is the buy-back payout (not a cash/M-Pesa/bank payment). */

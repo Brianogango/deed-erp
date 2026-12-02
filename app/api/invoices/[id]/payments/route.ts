@@ -19,6 +19,9 @@ import { resolveRouteParams, type RouteParams } from '@/lib/route-params'
 import { PAID_TO_RIDER, RIDER_FEE_ACCOUNTS, riderFeeAccount } from '@/lib/delivery/rider-direct-pay'
 import { isWithholdingMethod, WITHHELD_VAT, WITHHOLDING_KINDS } from '@/lib/accounting/withholding'
 import { ensureTemplateAccounts } from '@/lib/accounting/ensure-template-accounts'
+import { splitPayment, type ExcessChoice } from '@/lib/accounting/overpayment'
+import { createJournalEntryInTx } from '@/lib/accounting/journal-service'
+import { ADVANCE_TYPE, overpaymentNote } from '@/lib/purchase/vendor-advance-core'
 
 
 // A DB status is payable when it represents a validated (posted) AR document.
@@ -140,7 +143,15 @@ export async function POST(
       return NextResponse.json({ error: 'Invoice already fully paid' }, { status: 400 })
     }
 
-    const capped = Math.min(Number(amount), balance)
+    // More than is owed: the balance settles the document; with excess
+    // 'credit' the extra becomes the customer's credit / an advance to the
+    // supplier (lib/accounting/overpayment.ts). Without it, as before, only
+    // the balance is recorded.
+    const excessChoice: ExcessChoice | null = body.excess === 'credit' || body.excess === 'ignore' ? body.excess : null
+    const split = splitPayment({ amount: Number(amount), balance, method: String(paymentMethod), excess: excessChoice })
+    const capped = split.applied
+    const extra = split.credit
+    if (extra > 0) await ensureTemplateAccounts([isBill ? '1934' : '3313'])
 
     const notesParts = [
       bankAccountId ? `Account: ${bankAccountId}` : null,
@@ -261,6 +272,53 @@ export async function POST(
             ],
       }),
       audit: async (tx, paymentRow, allocationRows) => {
+        if (extra > 0) {
+          // The extra, in the same transaction as the payment: the bank shows
+          // the whole amount and the customer / supplier the credit.
+          if (isBill) {
+            const adv = await tx.payment.create({
+              data: {
+                invoiceId: null,
+                amount: extra, amountBase: extra,
+                paymentType: ADVANCE_TYPE,
+                partnerId: invoice.clientId,
+                currencyCode: invoice.currencyCode,
+                paymentMethod: paymentRow.paymentMethod,
+                bankAccountId: paymentRow.bankAccountId ?? null,
+                reference: reference || null,
+                externalReference: invoice.invoiceNumber,
+                paidAt: paymentDate,
+                notes: overpaymentNote(String(invoice.clientId), invoice.invoiceNumber),
+                createdById: actor.id,
+              },
+            })
+            const j = await createJournalEntryInTx(tx, {
+              ref: `JRN/VOVP/${invoice.invoiceNumber}/${adv.id.slice(0, 8)}`.slice(0, 80),
+              journalCode: method === 'cash' || method === 'mpesa' ? 'CSH' : 'BNK',
+              date: paymentDate,
+              description: `Paid ${invoice.invoiceNumber} by more than it owed: credit with the supplier`,
+              sourceType: 'payment', sourceId: adv.id, paymentId: adv.id, invoiceId, createdById: actor.id,
+              lines: [
+                { accountLabel: labelForRole('supplier_advances'), label: `Overpaid on ${invoice.invoiceNumber}`, debit: extra, credit: 0, partnerId: invoice.clientId },
+                { accountLabel: cashAccountLabel, label: `Overpayment on ${invoice.invoiceNumber}`, debit: 0, credit: extra, partnerId: invoice.clientId },
+              ],
+            })
+            await tx.payment.update({ where: { id: adv.id }, data: { journalId: j.id, postingStatus: 'posted' } })
+          } else {
+            await createJournalEntryInTx(tx, {
+              ref: `JRN/COVP/${invoice.invoiceNumber}/${paymentRow.id.slice(0, 8)}`.slice(0, 80),
+              journalCode: method === 'cash' || method === 'mpesa' ? 'CSH' : 'BNK',
+              date: paymentDate,
+              description: `Received more than ${invoice.invoiceNumber} owed: credit for the customer`,
+              sourceType: 'payment', sourceId: paymentRow.id, paymentId: paymentRow.id, invoiceId, createdById: actor.id,
+              skipIfExists: true,
+              lines: [
+                { accountLabel: cashAccountLabel, label: `Overpayment on ${invoice.invoiceNumber}`, debit: extra, credit: 0, partnerId: invoice.clientId },
+                { accountLabel: labelForRole('customer_credits'), label: `Credit from overpaying ${invoice.invoiceNumber}`, debit: 0, credit: extra, partnerId: invoice.clientId },
+              ],
+            })
+          }
+        }
         // Withholding VAT is deducted from the VAT we owe: the return reads it here.
         if (method === WITHHELD_VAT) {
           await tx.taxTransaction.create({
@@ -289,6 +347,7 @@ export async function POST(
           oldValues: { amountPaid: Number(invoice.amountPaid), status: invoice.status },
           newValues: {
             paymentAmount: capped,
+            ...(extra > 0 ? { creditFromOverpayment: extra } : {}),
             paymentMethod,
             reference: reference || null,
             paidAt: paymentDate,
@@ -300,6 +359,26 @@ export async function POST(
       },
     })
     const { payment } = result
+
+    // The customer's credit list (deed_customerCredits) that "Apply credit"
+    // and refunds read. Idempotent on its ref; never fails the payment.
+    if (extra > 0 && !isBill && !result.idempotent) try {
+      const { addCustomerCreditBalance } = await import('@/lib/accounting/customer-credit-balance.server')
+      const client = invoice.clientId ? await prisma.client.findUnique({ where: { id: invoice.clientId }, select: { name: true } }) : null
+      await addCustomerCreditBalance({
+        ref: `OVP-${invoice.invoiceNumber}-${payment.id.slice(0, 8)}`,
+        customerId: String(invoice.clientId ?? ''),
+        customerName: client?.name ?? '',
+        sourceInvoiceId: invoiceId,
+        sourceInvoiceRef: invoice.invoiceNumber,
+        sourceType: 'overpayment',
+        amount: extra,
+        createdBy: actor.name || actor.username || actor.id,
+        notes: `Paid KES ${(capped + extra).toLocaleString('en-KE')} on ${invoice.invoiceNumber}, which owed KES ${capped.toLocaleString('en-KE')}`,
+      })
+    } catch (err) {
+      console.error('[invoice-payment] customer credit from overpayment not listed:', err)
+    }
 
     const updatedInvoice = await prisma.invoice.findUnique({ where: { id: invoiceId } })
 
@@ -348,7 +427,7 @@ export async function POST(
 
     // Open tabs re-read the document from the invoices table.
     await import('@/lib/server-store').then(m => m.notifyStoreKeysChanged(['deed_invoices'])).catch(() => {})
-    return NextResponse.json({ payment, invoice: updatedInvoice, idempotent: result.idempotent })
+    return NextResponse.json({ payment, invoice: updatedInvoice, idempotent: result.idempotent, credit: extra })
   })
 }
 

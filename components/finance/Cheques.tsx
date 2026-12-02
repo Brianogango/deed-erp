@@ -454,6 +454,8 @@ function AddCheque({ showToast, onClose, onSaved, onMany, cheques, onOpenExistin
   const linkedTotal = useMemo(() => Math.round(linkedDocs.reduce((s, d) => s + docBalance(d), 0) * 100) / 100, [linkedDocs])
   const allocation = useMemo(() => allocateCheque(Number(form.amount) || 0, linkedDocs as any[]), [form.amount, linkedDocs])
   const [recordPayment, setRecordPayment] = useState(true)
+  // The cheque is for more than the documents owe: keep the extra as credit (default).
+  const [keepChequeExcess, setKeepChequeExcess] = useState(true)
   // A customer who withholds tax writes the cheque for less than the invoice:
   // the difference settles the first invoice the cheque leaves short.
   const [wht, setWht] = useState<WithholdingEntry>(NO_WITHHOLDING)
@@ -462,6 +464,7 @@ function AddCheque({ showToast, onClose, onSaved, onMany, cheques, onOpenExistin
     [allocation],
   )
   const canWithhold = form.direction === 'received' && recordPayment && !!shortDoc
+  const chequeExcess = linkedDocs.length && !shortDoc ? Math.max(0, Math.round(((Number(form.amount) || 0) - linkedTotal) * 100) / 100) : 0
   const withheld = canWithhold && wht.kind ? Math.max(0, Math.min(Number(wht.amount) || 0, shortDoc!.left)) : 0
   const [payBankId, setPayBankId] = useState('')
   const activeBanks = bankAccounts.filter(b => b.active)
@@ -570,9 +573,12 @@ function AddCheque({ showToast, onClose, onSaved, onMany, cheques, onOpenExistin
       if (linkedDocs.length && recordPayment && !schedule) {
         const failed: string[] = []
         let recorded = 0
+        // Above what the documents owe: the extra rides on the last one and becomes credit.
+        const lastPaid = [...allocation].reverse().find(a => a.amount > 0)?.doc.id
         for (const { doc, amount } of allocation) {
           if (!(amount > 0)) continue
-          const paid = await registerPayment(doc.id, amount, 'cheque', payBankId || undefined, `Cheque ${form.chequeNumber}`, form.receivedDate || today())
+          const withExtra = keepChequeExcess && chequeExcess > 0 && doc.id === lastPaid
+          const paid = await registerPayment(doc.id, withExtra ? amount + chequeExcess : amount, 'cheque', payBankId || undefined, `Cheque ${form.chequeNumber}`, form.receivedDate || today(), withExtra ? { excess: 'credit' } : undefined)
           if (paid) recorded += amount
           else failed.push(doc.ref)
         }
@@ -713,7 +719,7 @@ function AddCheque({ showToast, onClose, onSaved, onMany, cheques, onOpenExistin
                 {Number(form.amount) > 0 && Math.abs(Number(form.amount) - linkedTotal) >= 0.01 && (
                   Number(form.amount) < linkedTotal
                     ? ` · the cheque covers ${fmtKes(Number(form.amount))}, paid oldest first`
-                    : ` · the cheque is ${fmtKes(Number(form.amount) - linkedTotal)} more than owed; only what is owed is recorded`
+                    : ` · the cheque is ${fmtKes(Number(form.amount) - linkedTotal)} more than owed`
                 )}
               </p>
             )}
@@ -740,6 +746,19 @@ function AddCheque({ showToast, onClose, onSaved, onMany, cheques, onOpenExistin
                 <option value="">{form.direction === 'received' ? 'Bank account it will be banked into…' : 'Bank account it is drawn on…'}</option>
                 {activeBanks.map(b => <option key={b.id} value={b.id}>{bankChoiceLabel(b)}</option>)}
               </select>
+            )}
+            {recordPayment && !postDated && chequeExcess > 0.009 && (
+              <div className="mt-2 flex flex-col gap-1 rounded-lg px-3 py-2" style={{ background: 'var(--warning-bg)', color: 'var(--warning-text)' }} role="radiogroup" aria-label="The extra amount">
+                <p className="m-0 font-semibold">{fmtKes(chequeExcess)} more than {linkedDocs.length > 1 ? 'they owe' : 'it owes'}. The extra:</p>
+                <label className="flex items-start gap-2">
+                  <input type="radio" name="cheque-excess" checked={keepChequeExcess} onChange={() => setKeepChequeExcess(true)} />
+                  <span><b>Keep as credit for {form.partyName.trim() || (form.direction === 'received' ? 'the customer' : 'the supplier')}</b>{form.direction === 'received' ? ' — used on a later invoice, or refunded' : ' — used on their next bill'}</span>
+                </label>
+                <label className="flex items-start gap-2">
+                  <input type="radio" name="cheque-excess" checked={!keepChequeExcess} onChange={() => setKeepChequeExcess(false)} />
+                  <span>Record only what is owed</span>
+                </label>
+              </div>
             )}
             {canWithhold && (
               <div className="mt-3">
