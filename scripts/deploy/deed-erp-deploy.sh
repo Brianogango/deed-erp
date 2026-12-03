@@ -329,7 +329,15 @@ alive_pids="$(pm2 jlist | node -e '
     process.stdout.write(pids.join(" "));
   });
 ')"
+# Only processes running from this app's folder: the test ERP
+# (/var/www/deed-erp-test, docs/TEST_ERP.md) runs its own next-server on the
+# same machine and must not be killed by a live deploy.
+APP_REAL="$(realpath -m -- "$APP_DIR")"
 for pid in $(pgrep -f 'next-server \(v' || true); do
+  proc_cwd="$(readlink -f "/proc/${pid}/cwd" 2>/dev/null || true)"
+  if [[ -n "$proc_cwd" && "$proc_cwd" != "$APP_REAL" ]]; then
+    continue
+  fi
   if [[ " ${alive_pids} " == *" ${pid} "* ]]; then
     continue
   fi

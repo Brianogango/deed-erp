@@ -1,4 +1,5 @@
 import './globals.css'
+import TestErpBanner from '@/components/TestErpBanner'
 import '@/components/modules/odoo-record-designs.css'
 import '@/components/erp/mobile-operational.css'
 import '@/components/erp/mobile-chrome.css'
@@ -82,6 +83,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <SwRegister />
         {children}
         <VersionDriftBanner />
+        <TestErpBanner />
       </body>
     </html>
   )

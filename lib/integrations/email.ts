@@ -1,3 +1,4 @@
+import { testMessageBlock } from '@/lib/deed-env'
 import { brandedEmailHtml, emailParagraph, emailSignature, emailTableHtml, emailTotalsHtml, wrapEmailFragment, type BrandedAction } from '@/lib/email/branded-layout'
 // ─── Email Integration Layer ─────────────────────────────────────────────────
 
@@ -263,6 +264,12 @@ export const sendEmail = async (input: EmailMessage): Promise<EmailResult> => {
   const message: EmailMessage = input.plain || !input.html
     ? input
     : { ...input, html: wrapEmailFragment(input.html, input.subject) }
+  // The test ERP never emails a real customer (lib/deed-env.ts).
+  const blocked = testMessageBlock([...(Array.isArray(message.to) ? message.to : [message.to]), ...(message.cc ? (Array.isArray(message.cc) ? message.cc : [message.cc]) : []), ...(message.bcc ?? [])])
+  if (blocked) {
+    console.info('[email]', blocked)
+    return { success: false, error: blocked }
+  }
   // Development mode: Just log
   if (process.env.NODE_ENV !== 'production') {
     logEmailForDev(message)

@@ -1,3 +1,4 @@
+import { testMessageBlock } from '@/lib/deed-env'
 // ─── WhatsApp Business API Integration ────────────────────────────────────────
 
 /**
@@ -75,6 +76,9 @@ function recordWhatsAppFailure(shouldTrip: boolean) {
  * Send WhatsApp message via Cloud API
  */
 export const sendWhatsAppMessage = async (message: WhatsAppMessage): Promise<WhatsAppResult> => {
+  // The test ERP never messages a real customer (lib/deed-env.ts).
+  const blocked = testMessageBlock(message.to)
+  if (blocked) return { success: false, error: blocked, errorCode: 'test_erp_blocked' }
   const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID
   const accessToken = process.env.WHATSAPP_ACCESS_TOKEN
 
