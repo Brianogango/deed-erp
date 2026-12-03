@@ -25,6 +25,7 @@ export default function ComputerAidCustodyPanel() {
   const [form, setForm] = useState(fresh)
   const [productSearch, setProductSearch] = useState('')
   const [transferItems, setTransferItems] = useState<Record<string, { qty: string; serialIds: string[] }>>({})
+  const [serialSearch, setSerialSearch] = useState<Record<string, string>>({})
 
   const load = async () => {
     setLoading(true); setError('')
@@ -40,7 +41,10 @@ export default function ComputerAidCustodyPanel() {
 
   const product = data.products.find(p => p.id === form.productId)
   const source = action === 'transfer_in' ? 'warehouse' : 'computer_aid'
-  const isTransfer = action === 'transfer_in' || action === 'return'
+  // Every movement except a direct entry picks one or more products from a list.
+  const isTransfer = action === 'transfer_in' || action === 'return' || action === 'collection' || action === 'issue'
+  /** Out of custody (back, collected or with issues): only what Computer Aid holds. */
+  const fromCustody = action === 'return' || action === 'collection' || action === 'issue'
   // Back to the warehouse: only products Computer Aid custody actually holds.
   const custodyQty = useMemo(() => {
     const m = new Map<string, number>()
@@ -54,15 +58,16 @@ export default function ComputerAidCustodyPanel() {
     setForm(fresh())
     setProductSearch('')
     setTransferItems({})
+    setSerialSearch({})
     setError('')
     setAction(next)
   }
   const filteredProducts = useMemo(() => {
     const query = productSearch.trim().toLowerCase()
-    const pool = action === 'return' ? data.products.filter(p => (custodyQty.get(p.id) ?? 0) > 0) : data.products
+    const pool = fromCustody ? data.products.filter(p => (custodyQty.get(p.id) ?? 0) > 0) : data.products
     if (!query) return pool
     return pool.filter(p => `${p.name} ${p.sku}`.toLowerCase().includes(query))
-  }, [data.products, productSearch, action, custodyQty])
+  }, [data.products, productSearch, fromCustody, custodyQty])
   const toggleTransferProduct = (productId: string) => setTransferItems(items => {
     if (items[productId]) {
       const next = { ...items }
@@ -82,6 +87,8 @@ export default function ComputerAidCustodyPanel() {
       if (!selected.length) return setError('Select at least one product')
       if (!form.date) return setError('Select the movement date')
       if (action === 'transfer_in' && !form.condition.trim()) return setError('Enter the condition')
+      if (action === 'collection' && (!form.collectorName.trim() || !form.destination.trim() || !form.releasedBy.trim())) return setError("Enter the collector's name, the destination and who released the items")
+      if (action === 'issue' && !form.exceptionType) return setError('Select the exception type')
       for (const [productId, item] of selected) {
         const selectedProduct = data.products.find(p => p.id === productId)
         if (selectedProduct?.requiresSerial && !item.serialIds.length) return setError(`Select serial numbers for ${selectedProduct.name}`)
@@ -99,7 +106,11 @@ export default function ComputerAidCustodyPanel() {
           if (!res.ok) throw new Error(body.error || 'Could not save movement')
         }
         setAction(null); setForm(fresh()); setTransferItems({}); await load()
-      } catch (e) { setError(e instanceof Error ? e.message : 'Could not save movement') }
+      } catch (e) {
+        // Products before the failing one were saved: refresh so they drop off the list.
+        setError(e instanceof Error ? e.message : 'Could not save movement')
+        await load()
+      }
       finally { setSaving(false) }
       return
     }
@@ -153,9 +164,9 @@ export default function ComputerAidCustodyPanel() {
                 <div className="custody-product-picker__list">
                   {filteredProducts.map(p => <label key={p.id}>
                     <input type="checkbox" checked={Boolean(transferItems[p.id])} onChange={() => toggleTransferProduct(p.id)} />
-                    <span><strong>{p.name}</strong><small>{p.sku || 'No SKU'}{p.requiresSerial ? ' · Serial tracked' : ''}{action === 'return' ? ` · ${custodyQty.get(p.id) ?? 0} at Computer Aid` : ''}</small></span>
+                    <span><strong>{p.name}</strong><small>{p.sku || 'No SKU'}{p.requiresSerial ? ' · Serial tracked' : ''}{fromCustody ? ` · ${custodyQty.get(p.id) ?? 0} at Computer Aid` : ''}</small></span>
                   </label>)}
-                  {!filteredProducts.length && <p>{action === 'return' && !productSearch ? 'Nothing is held at Computer Aid.' : 'No matching products.'}</p>}
+                  {!filteredProducts.length && <p>{fromCustody && !productSearch ? 'Nothing is held at Computer Aid.' : 'No matching products.'}</p>}
                 </div>
               </div>
             </Field>
@@ -165,14 +176,27 @@ export default function ComputerAidCustodyPanel() {
             const rowProduct = data.products.find(p => p.id === productId)
             if (!rowProduct) return null
             const rowSerials = data.serials.filter(s => s.productId === productId && s.location === source)
+            const find = (serialSearch[productId] ?? '').trim().toLowerCase()
+            const shown = find ? rowSerials.filter(s => s.serial.toLowerCase().includes(find)) : rowSerials
+            const allShownTicked = shown.length > 0 && shown.every(s => item.serialIds.includes(s.id))
+            const tickShown = () => patchTransferItem(productId, {
+              serialIds: allShownTicked
+                ? item.serialIds.filter(id => !shown.some(s => s.id === id))
+                : [...new Set([...item.serialIds, ...shown.map(s => s.id)])],
+            })
             return <div key={productId} className="custody-transfer-row">
-              <div><strong>{rowProduct.name}</strong><small>{rowProduct.sku || 'No SKU'}</small></div>
+              <div><strong>{rowProduct.name}</strong><small>{rowProduct.sku || 'No SKU'}{rowProduct.requiresSerial ? ` · ${item.serialIds.length} of ${rowSerials.length} ticked` : ''}</small></div>
               {rowProduct.requiresSerial ? (
                 <div className="custody-transfer-serials">
-                  {rowSerials.map(serial => <label key={serial.id}><input type="checkbox" checked={item.serialIds.includes(serial.id)} onChange={() => patchTransferItem(productId, { serialIds: item.serialIds.includes(serial.id) ? item.serialIds.filter(id => id !== serial.id) : [...item.serialIds, serial.id] })} /><span>{serial.serial}</span></label>)}
-                  {!rowSerials.length && <small>{action === 'return' ? 'No serials at Computer Aid.' : 'No warehouse serials available.'}</small>}
+                  {rowSerials.length > 1 && <div className="flex w-full basis-full items-center gap-2 pb-1">
+                    {rowSerials.length > 6 && <div className="flex-1"><Input value={serialSearch[productId] ?? ''} onChange={v => setSerialSearch(m => ({ ...m, [productId]: v }))} placeholder="Find or scan a serial…" /></div>}
+                    <button type="button" className="btn-secondary text-[11px] px-3 py-1.5 shrink-0" onClick={tickShown} disabled={!shown.length}>{allShownTicked ? 'Untick' : 'Select'} {find ? `${shown.length} shown` : `all ${rowSerials.length}`}</button>
+                  </div>}
+                  {shown.map(serial => <label key={serial.id}><input type="checkbox" checked={item.serialIds.includes(serial.id)} onChange={() => patchTransferItem(productId, { serialIds: item.serialIds.includes(serial.id) ? item.serialIds.filter(id => id !== serial.id) : [...item.serialIds, serial.id] })} /><span>{serial.serial}</span></label>)}
+                  {!rowSerials.length && <small>{fromCustody ? 'No serials at Computer Aid.' : 'No warehouse serials available.'}</small>}
+                  {rowSerials.length > 0 && !shown.length && <small>No serial matches “{serialSearch[productId]}”.</small>}
                 </div>
-              ) : <Input type="number" value={item.qty} onChange={qty => patchTransferItem(productId, { qty })} placeholder={action === 'return' ? `Up to ${custodyQty.get(productId) ?? 0}` : undefined} />}
+              ) : <Input type="number" value={item.qty} onChange={qty => patchTransferItem(productId, { qty })} placeholder={fromCustody ? `Up to ${custodyQty.get(productId) ?? 0}` : undefined} />}
               <button type="button" aria-label={`Remove ${rowProduct.name}`} onClick={() => toggleTransferProduct(productId)}>×</button>
             </div>
           })}
