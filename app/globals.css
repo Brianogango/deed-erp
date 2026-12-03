@@ -27783,7 +27783,7 @@ body:has(.crm-workspace) [role="dialog"] > div {
 .custody-transfer-row > div:first-child small { color: var(--text-4); font-size: var(--fs-micro); }
 .custody-transfer-row > button { display: grid; width: 2rem; height: 2rem; place-items: center; border-radius: .5rem; color: var(--danger); font-size: 1.1rem; }
 .custody-transfer-row > button:hover { background: var(--danger-bg); }
-.custody-transfer-serials { display: flex; max-height: 7rem; flex-wrap: wrap; gap: .35rem; overflow-y: auto; }
+.custody-transfer-serials { display: flex; max-height: 12rem; flex-wrap: wrap; gap: .35rem; overflow-y: auto; }
 .custody-transfer-serials label { display: inline-flex; align-items: center; gap: .35rem; border: 1px solid var(--border-lt); border-radius: 999px; padding: .3rem .5rem; background: var(--bg-card); font-size: var(--fs-micro); cursor: pointer; }
 .custody-transfer-serials label:has(input:checked) { border-color: var(--primary); color: var(--primary); }
 .custody-transfer-serials input { accent-color: var(--primary); }
