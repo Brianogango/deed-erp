@@ -14,7 +14,7 @@ import { inferTrackingMethod, isSerialTracking } from '@/lib/inventory-identifie
  */
 export function partTracksSerials(product: { trackingMethod?: string | null; category?: string | null; requiresSerial?: boolean | null; unit?: string | null } | undefined | null): boolean {
   if (!product) return false
-  return isSerialTracking(inferTrackingMethod(product))
+  return Boolean(product.requiresSerial) || isSerialTracking(inferTrackingMethod(product))
 }
 
 type RepairPartLine = {
@@ -161,19 +161,21 @@ export function planRepairPartConsume(params: {
   for (const line of params.lines) {
     if (!line.productId || line.qty <= 0) continue
 
-    if (line.requiresSerial) {
+    let remaining = line.qty
+    let stock = stockCache.get(line.productId)
+    if (!stock) {
+      stock = { ...params.stockFor(line.productId) }
+      stockCache.set(line.productId, stock)
+    }
+    const takeSerials = () => {
+      if (remaining <= 0) return
       const assigned = params.assignedSerialsFor(line.productId)
         .filter(s => !usedSerialIds.has(s.id))
       const order: Record<string, number> = { repair_unit: 0, shop: 1, warehouse: 2 }
       const spare = (params.spareSerialsFor?.(line.productId) ?? [])
         .filter(s => !usedSerialIds.has(s.id) && !assigned.some(a => a.id === s.id))
         .sort((a, b) => (order[a.location] ?? 9) - (order[b.location] ?? 9))
-      const serials = [...assigned, ...spare].slice(0, line.qty)
-      if (serials.length < line.qty) {
-        errors.push(`${line.productName}: needs ${line.qty} unit${line.qty === 1 ? '' : 's'}, ${serials.length} in the repair unit, shop or warehouse`)
-        continue
-      }
-      for (const s of serials) {
+      for (const s of [...assigned, ...spare].slice(0, remaining)) {
         usedSerialIds.add(s.id)
         steps.push({
           kind: 'consume_serial',
@@ -184,34 +186,34 @@ export function planRepairPartConsume(params: {
           from: s.location || 'repair_unit',
           reason,
         })
+        remaining -= 1
       }
-      continue
     }
-
-    let remaining = line.qty
-    let stock = stockCache.get(line.productId)
-    if (!stock) {
-      stock = { ...params.stockFor(line.productId) }
-      stockCache.set(line.productId, stock)
+    const takeQuantity = () => {
+      for (const loc of ['repair_unit', 'shop', 'warehouse'] as const) {
+        if (remaining <= 0) break
+        const available = stock![loc]
+        if (available <= 0) continue
+        const take = Math.min(remaining, available)
+        steps.push({
+          kind: 'consume_bulk',
+          productId: line.productId,
+          productName: line.productName,
+          qty: take,
+          from: loc,
+          reason,
+        })
+        stock![loc] -= take
+        remaining -= take
+      }
     }
-    for (const loc of ['repair_unit', 'shop', 'warehouse'] as const) {
-      if (remaining <= 0) break
-      const available = stock[loc]
-      if (available <= 0) continue
-      const take = Math.min(remaining, available)
-      steps.push({
-        kind: 'consume_bulk',
-        productId: line.productId,
-        productName: line.productName,
-        qty: take,
-        from: loc,
-        reason,
-      })
-      stock[loc] -= take
-      remaining -= take
-    }
+    // Take the part the way it is tracked first, then from the other kind of
+    // stock: a part can hold serial units while its product says quantity (or
+    // the reverse), and QC must not stop while the part is on the shelf.
+    if (line.requiresSerial) { takeSerials(); takeQuantity() } else { takeQuantity(); takeSerials() }
     if (remaining > 0) {
-      errors.push(`Insufficient stock to consume ${line.productName}`)
+      const found = line.qty - remaining
+      errors.push(`${line.productName}: needs ${line.qty}, found ${found} in the repair unit, shop or warehouse`)
     }
   }
 

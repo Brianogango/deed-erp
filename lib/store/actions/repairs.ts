@@ -2290,10 +2290,12 @@ export function createRepairActions(store: StoreDeps): Pick<AppState, 'createOut
           const consumePlan = planRepairPartConsume({
             repairRef: repair.ref,
             lines: consumeLines,
+            // Quantity stock straight from the stock lines: the serial units are offered separately.
             stockFor: (productId) => {
-              const product = store.prodRef.current.find(p => p.id === productId)
-              const locs = store.calcStockByLocation(product, store.serialRef.current, localBulk, productId)
-              return { warehouse: locs.warehouse, shop: locs.shop, repair_unit: locs.repair_unit }
+              const at = (loc: LocationId) => localBulk
+                .filter(l => l.productId === productId && l.location === loc)
+                .reduce((sum, l) => sum + Math.max(0, Number(l.qty) || 0), 0)
+              return { warehouse: at('warehouse'), shop: at('shop'), repair_unit: at('repair_unit') }
             },
             assignedSerialsFor: (productId) => store.serialRef.current
               .filter(s => s.productId === productId && s.repairId === repairId && s.status === 'assigned')
