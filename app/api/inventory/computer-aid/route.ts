@@ -6,6 +6,7 @@ import { loadAppStateForWrite, saveStoreKeys, withAppStateKeyLock } from '@/lib/
 import { upsertBulkStock, type BulkStockLevel } from '@/lib/business-logic'
 import type { LocationId } from '@/lib/store'
 import { writeFinancialAudit } from '@/lib/finance-audit'
+import { productUsesSerials } from '@/lib/inventory/computer-aid'
 
 export const dynamic = 'force-dynamic'
 
@@ -24,7 +25,9 @@ type ProductRow = {
   stockQty?: number
   requiresSerial?: boolean
   trackingMethod?: string
+  category?: string
 }
+
 
 type SerialRow = {
   id: string
@@ -179,9 +182,11 @@ export async function GET() {
         id: product.id,
         name: product.name,
         sku: product.sku || '',
-        requiresSerial: Boolean(product.requiresSerial || product.trackingMethod === 'SERIAL'),
+        requiresSerial: productUsesSerials(product, serials, bulk),
       })),
-    serials: serials.filter(row => ['warehouse', CA_LOCATION].includes(String(row.location)) && row.status !== 'sold'),
+    // Units that can move: free warehouse stock (not reserved, sold or in repair), and what Computer Aid holds.
+    serials: serials.filter(row => (row.location === 'warehouse' && (!row.status || row.status === 'available'))
+      || (row.location === CA_LOCATION && row.status !== 'sold')),
     custodySerials,
     custodyBulk,
     movements: movements.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
@@ -219,7 +224,7 @@ export async function POST(request: NextRequest) {
     const product = products.find(row => row.id === productId)
     if (!product) return NextResponse.json({ error: 'Select a valid product' }, { status: 422 })
 
-    const requiresSerial = Boolean(product.requiresSerial || product.trackingMethod === 'SERIAL')
+    const requiresSerial = productUsesSerials(product, serials, bulk)
     const requestedSerialIds = normalizeSerials(body.serialIds)
     const enteredSerialNumbers = normalizeSerials(body.serialNumbers)
     const qty = requiresSerial
@@ -266,18 +271,34 @@ export async function POST(request: NextRequest) {
       }
     } else {
       const sourceLocation: LocationId = action === 'transfer_in' ? 'warehouse' : CA_LOCATION
-      const destLocation: LocationId = action === 'collection'
-        ? CA_COLLECTED
-        : action === 'issue'
-          ? CA_ISSUES
-          : 'warehouse'
+      // Into custody from the warehouse; out of custody to collected, with
+      // issues, or back to the warehouse. (transfer_in used to fall through
+      // to 'warehouse', so the units never left the warehouse.)
+      const destLocation: LocationId = action === 'transfer_in'
+        ? CA_LOCATION
+        : action === 'collection'
+          ? CA_COLLECTED
+          : action === 'issue'
+            ? CA_ISSUES
+            : 'warehouse'
       fromLocation = sourceLocation
       toLocation = destLocation
 
       if (requiresSerial) {
         const selected = serials.filter(row => requestedSerialIds.includes(row.id))
-        if (selected.length !== qty || selected.some(row => row.productId !== productId || row.location !== sourceLocation)) {
-          return NextResponse.json({ error: 'One or more selected serials are no longer available at the source location' }, { status: 409 })
+        const where = sourceLocation === 'warehouse' ? 'the warehouse' : 'Computer Aid'
+        const missing = requestedSerialIds.filter(id => !selected.some(row => row.id === id))
+        if (missing.length) {
+          return NextResponse.json({ error: `${missing.length} selected unit(s) no longer exist. Close this window and try again.` }, { status: 409 })
+        }
+        const elsewhere = selected.filter(row => row.productId !== productId || row.location !== sourceLocation)
+        if (elsewhere.length) {
+          return NextResponse.json({ error: `Not in ${where} any more: ${elsewhere.map(row => `${row.serial} (now ${row.location || 'unknown'})`).join(', ')}` }, { status: 409 })
+        }
+        // From the warehouse only free units: not reserved for a sale, sold or in repair.
+        const busy = action === 'transfer_in' ? selected.filter(row => row.status && row.status !== 'available') : []
+        if (busy.length) {
+          return NextResponse.json({ error: `Not free to move: ${busy.map(row => `${row.serial} (${row.status})`).join(', ')}` }, { status: 409 })
         }
         const selectedIds = new Set(selected.map(row => row.id))
         // Back in the warehouse a unit is ordinary stock, free to sell.
@@ -291,7 +312,8 @@ export async function POST(request: NextRequest) {
           .filter(row => row.productId === productId && row.location === sourceLocation)
           .reduce((sum, row) => sum + Math.max(0, Number(row.qty) || 0), 0)
         if (available < qty) {
-          return NextResponse.json({ error: `Only ${available} unit(s) available at the source location` }, { status: 409 })
+          const where = sourceLocation === 'warehouse' ? 'the warehouse' : 'Computer Aid'
+          return NextResponse.json({ error: `Only ${available} of ${product.name || 'this product'} in ${where}; you asked for ${qty}.` }, { status: 409 })
         }
         bulk = upsertBulkStock(bulk, productId, sourceLocation, -qty)
         bulk = upsertBulkStock(bulk, productId, destLocation, qty)
