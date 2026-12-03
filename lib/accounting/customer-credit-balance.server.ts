@@ -38,6 +38,8 @@ export async function addCustomerCreditBalance(input: {
   amount: number
   createdBy: string
   notes: string
+  /** 'overpayment': money paid above an invoice's balance (not a credit note on it). */
+  sourceType?: 'invoice' | 'overpayment'
 }) {
   if (!(input.amount > 0)) return
   await editCredits(async list => {
@@ -45,7 +47,7 @@ export async function addCustomerCreditBalance(input: {
     list.unshift({
       id: randomUUID(), ref: input.ref,
       customerId: input.customerId, customerName: input.customerName,
-      sourceType: 'invoice', sourceInvoiceId: input.sourceInvoiceId, sourceInvoiceRef: input.sourceInvoiceRef,
+      sourceType: input.sourceType ?? 'invoice', sourceInvoiceId: input.sourceInvoiceId, sourceInvoiceRef: input.sourceInvoiceRef,
       amount: round2(input.amount), balance: round2(input.amount), status: 'available',
       createdAt: new Date().toISOString(), createdBy: input.createdBy,
       notes: input.notes,

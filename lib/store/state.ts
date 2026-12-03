@@ -454,7 +454,8 @@ export interface AppState {
   /** Finance dispute flag — Odoo "Blocked" payment status. */
   setInvoicePaymentBlocked: (id: string, blocked: boolean) => void
   /** Resolves true once the server has recorded the payment; false when it was refused (the reason is shown). */
-  registerPayment: (invoiceId: string, amount: number, method?: string, bankAccountId?: string, reference?: string, paymentDate?: string) => Promise<boolean>
+  /** opts.excess 'credit': money above the balance becomes the customer's credit / an advance to the supplier. */
+  registerPayment: (invoiceId: string, amount: number, method?: string, bankAccountId?: string, reference?: string, paymentDate?: string, opts?: { excess?: 'credit' | 'ignore' }) => Promise<boolean>
   /** Reverse a payment registered by mistake; the invoice owes the money again. */
   reverseInvoicePayment: (invoiceId: string, paymentId: string, reason: string) => Promise<boolean>
   resetInvoiceToDraft: (id: string) => void

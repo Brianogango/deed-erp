@@ -21,6 +21,13 @@ const money = (n: unknown) => Math.round((Number(n) || 0) * 100) / 100
 
 export const advanceNote = (poId: string, poRef: string) => `po:${poId} · Advance for ${poRef}`
 export const refundNote = (advanceId: string, poRef: string) => `advance:${advanceId} · Refund of advance on ${poRef}`
+/** A bill paid more than it owed: the extra is an advance to that supplier, usable on any of their bills. */
+export const overpaymentNote = (supplierId: string, billRef: string) => `supplier:${supplierId} · Overpaid on ${billRef}`
+
+export function supplierIdFromAdvanceNote(notes: unknown): string | null {
+  const m = /^supplier:([0-9a-f-]{36})/i.exec(String(notes ?? ''))
+  return m ? m[1] : null
+}
 
 export function poIdFromAdvanceNote(notes: unknown): string | null {
   const m = /^po:([0-9a-f-]{36})/i.exec(String(notes ?? ''))

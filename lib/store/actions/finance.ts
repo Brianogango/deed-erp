@@ -1,4 +1,5 @@
 import { canManageFinance, canManageFullFinanceAction } from '../permissions'
+import { splitPayment } from '@/lib/accounting/overpayment'
 import { sync } from '../sync'
 import { customerCreditBalance } from '@/lib/customer-credit-view'
 import { restoreCancelledInvoiceDecision, restoreSummary } from '@/lib/finance/restore-cancelled-invoice'
@@ -1471,7 +1472,7 @@ export function createFinanceActions(store: StoreDeps): Pick<AppState, 'allocate
         store.showToast(blocked ? `${inv.ref} payment blocked` : `${inv.ref} payment released`)
       },
 
-    registerPayment: async (invoiceId, amount, method, bankAccountId, reference, paymentDate) => {
+    registerPayment: async (invoiceId, amount, method, bankAccountId, reference, paymentDate, opts) => {
         const actor = store.currentUser()
         if (!canManageFinance(actor)) {
           store.showToast('Only Finance or Admin Officer can register payments', 'error'); return false
@@ -1504,7 +1505,10 @@ export function createFinanceActions(store: StoreDeps): Pick<AppState, 'allocate
         if (!sod.ok) { store.showToast(sod.reason || 'Segregation of duties blocked this payment', 'error'); return false }
         const balance = inv.total - inv.amountPaid
         if (balance <= 0) { store.showToast('Invoice is already fully paid', 'info'); return false }
-        const capped = Math.min(amount, balance)
+        // Above the balance: the document takes the balance; with excess
+        // 'credit' the rest is posted on the server as a credit (lib/accounting/overpayment.ts).
+        const split = splitPayment({ amount, balance, method, excess: opts?.excess ?? null })
+        const capped = split.applied
         const paymentId = crypto.randomUUID()
         const paidToRider = method === PAID_TO_RIDER && inv.type !== 'vendor_bill'
         const withheld = isWithholdingMethod(method) && inv.type !== 'vendor_bill' ? WITHHOLDING_KINDS[method] : null
@@ -1541,7 +1545,8 @@ export function createFinanceActions(store: StoreDeps): Pick<AppState, 'allocate
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              amount: capped,
+              amount: capped + split.credit,
+              ...(split.credit > 0 ? { excess: 'credit' } : {}),
               paymentMethod: method || 'cash',
               reference: reference || undefined,
               paidAt: paymentDate,
@@ -1559,8 +1564,10 @@ export function createFinanceActions(store: StoreDeps): Pick<AppState, 'allocate
           store.showToast(err?.message || 'Payment could not be registered', 'error')
           return false
         }
-        store.addAuditLog('register_payment', invoiceId, `Registered payment of KES ${capped} for ${inv.ref}${reference ? ` (Ref: ${reference})` : ''}`)
-        store.showToast('Payment registered')
+        store.addAuditLog('register_payment', invoiceId, `Registered payment of KES ${capped} for ${inv.ref}${reference ? ` (Ref: ${reference})` : ''}${split.credit > 0 ? ` · KES ${split.credit} kept as credit` : ''}`)
+        store.showToast(split.credit > 0
+          ? `Payment registered · ${store.fmtKes(split.credit)} kept as credit for ${inv.partnerName || (inv.type === 'vendor_bill' ? 'the supplier' : 'the customer')}`
+          : 'Payment registered')
         return true
       },
 
