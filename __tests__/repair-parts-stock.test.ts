@@ -88,6 +88,39 @@ describe('repair parts: serial or quantity follows stock tracking', () => {
       assignedSerialsFor: () => [],
       spareSerialsFor: () => [{ id: 's1', serial: 'SN1', location: 'shop' }],
     })
-    expect(plan.errors[0]).toBe('SSD 256GB: needs 2 units, 1 in the repair unit, shop or warehouse')
+    expect(plan.errors[0]).toBe('SSD 256GB: needs 2, found 1 in the repair unit, shop or warehouse')
+  })
+})
+
+describe('QC takes the part from whichever stock holds it', () => {
+  it('a quantity part with only serial units on the shelf', async () => {
+    const { planRepairPartConsume } = await import('@/lib/inventory/repair-parts-stock')
+    const plan = planRepairPartConsume({
+      repairRef: 'REP-2',
+      lines: [{ productId: 'bat', productName: 'Battery', qty: 1, requiresSerial: false }],
+      stockFor: () => ({ warehouse: 0, shop: 0, repair_unit: 0 }),
+      assignedSerialsFor: () => [],
+      spareSerialsFor: () => [{ id: 'b1', serial: 'BAT1', location: 'warehouse' }],
+    })
+    expect(plan.errors).toEqual([])
+    expect(plan.steps).toMatchObject([{ kind: 'consume_serial', serialId: 'b1' }])
+  })
+
+  it('a serial part with only quantity stock', async () => {
+    const { planRepairPartConsume } = await import('@/lib/inventory/repair-parts-stock')
+    const plan = planRepairPartConsume({
+      repairRef: 'REP-2',
+      lines: [{ productId: 'ram', productName: 'RAM 8GB', qty: 2, requiresSerial: true }],
+      stockFor: () => ({ warehouse: 5, shop: 0, repair_unit: 1 }),
+      assignedSerialsFor: () => [],
+      spareSerialsFor: () => [],
+    })
+    expect(plan.errors).toEqual([])
+    expect(plan.steps).toMatchObject([{ kind: 'consume_bulk', qty: 1, from: 'repair_unit' }, { kind: 'consume_bulk', qty: 1, from: 'warehouse' }])
+  })
+
+  it('the serial tick alone still counts as serial', async () => {
+    const { partTracksSerials } = await import('@/lib/inventory/repair-parts-stock')
+    expect(partTracksSerials({ trackingMethod: 'QUANTITY', requiresSerial: true })).toBe(true)
   })
 })
