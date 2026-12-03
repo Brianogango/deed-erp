@@ -81,6 +81,10 @@ const nextConfig = {
         source: '/:path*',
         headers: SECURITY_HEADERS,
       },
+      // The test ERP (DEED_ENV=test, docs/TEST_ERP.md) stays out of search engines.
+      ...(process.env.DEED_ENV === 'test'
+        ? [{ source: '/:path*', headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }] }]
+        : []),
       {
         source: '/sw.js',
         headers: [

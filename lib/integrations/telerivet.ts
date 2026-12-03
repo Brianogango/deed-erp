@@ -1,3 +1,4 @@
+import { testMessageBlock } from '@/lib/deed-env'
 import crypto from 'node:crypto'
 
 type TelerivetSendResult = {
@@ -67,6 +68,9 @@ export async function sendTelerivetSms(input: {
   to: string
   message: string
 }): Promise<TelerivetSendResult> {
+  // The test ERP never texts a real customer (lib/deed-env.ts).
+  const blocked = testMessageBlock(input.to)
+  if (blocked) return { success: false, error: blocked, errorCode: 'test_erp_blocked' }
   const apiKey = String(process.env.TELERIVET_API_KEY || '').trim()
   const projectId = String(process.env.TELERIVET_PROJECT_ID || '').trim()
   const phoneId = String(process.env.TELERIVET_PHONE_ID || '').trim()

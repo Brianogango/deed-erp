@@ -17,7 +17,7 @@
 | **CI** | GitHub Actions: `quality` (typecheck, unit tests, `pnpm audit`), `e2e` (Postgres 16 service, `prisma db push`, build, Playwright), `deploy` (master only) | `.github/workflows/deploy.yml` |
 | **PR / preview** | Netlify deploy-preview runs `pnpm install --frozen-lockfile && validate:notifications && typecheck && test && build`; `notification-platform-ci.yml` runs on one named branch and PRs to master | `netlify.toml`, `.github/workflows/notification-platform-ci.yml` |
 | **Local / cloud-agent** | `VISREG_BYPASS_AUTH=true npm run dev` (no database, standard visual-regression user, honoured only when `NODE_ENV !== 'production'`), or a disposable PostgreSQL with `npx prisma db push` and test-only credentials | `AGENTS.md`, `middleware.ts` |
-| **Staging** | None found in the repository | — |
+| **Test ERP** | Second copy on the same server for trying the online store: `test-erp.deed.co.ke`, PM2 `deed-erp-test` on port 3001, database `deed_erp_test`, `DEED_ENV=test` (messages off, refuses non-test databases). Setup and use: [`TEST_ERP.md`](./TEST_ERP.md) | `ecosystem.test.config.js`, `scripts/deploy/deed-erp-test-deploy.sh`, `.env.test.example`, `ops/nginx-deed-erp-test.conf.example`, `scripts/test-erp/copy-catalogue.mjs` |
 
 ## 2. Server layout and ports
 
