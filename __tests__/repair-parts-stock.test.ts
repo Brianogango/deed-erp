@@ -44,3 +44,50 @@ describe('repair parts stock planners', () => {
     expect(steps[0]).toMatchObject({ kind: 'consume_bulk', from: 'repair_unit', qty: 2 })
   })
 })
+
+describe('repair parts: serial or quantity follows stock tracking', () => {
+  it('treats a part as serial when its tracking method or category says so, not only the tick', async () => {
+    const { partTracksSerials } = await import('@/lib/inventory/repair-parts-stock')
+    expect(partTracksSerials({ trackingMethod: 'SERIAL', requiresSerial: false })).toBe(true)
+    expect(partTracksSerials({ category: 'Laptops' })).toBe(true)
+    expect(partTracksSerials({ trackingMethod: 'QUANTITY', category: 'RAM' })).toBe(false)
+    expect(partTracksSerials(undefined)).toBe(false)
+  })
+
+  it('QC takes a free unit when the part was picked without its serial being set aside', async () => {
+    const { planRepairPartConsume } = await import('@/lib/inventory/repair-parts-stock')
+    const plan = planRepairPartConsume({
+      repairRef: 'REP-1',
+      lines: [{ productId: 'ssd', productName: 'SSD 256GB', qty: 1, requiresSerial: true }],
+      stockFor: () => ({ warehouse: 1, shop: 0, repair_unit: 0 }),
+      assignedSerialsFor: () => [],
+      spareSerialsFor: () => [{ id: 's1', serial: 'SN1', location: 'warehouse' }],
+    })
+    expect(plan.errors).toEqual([])
+    expect(plan.steps).toMatchObject([{ kind: 'consume_serial', serialId: 's1', from: 'warehouse' }])
+  })
+
+  it('prefers units already set aside for the repair', async () => {
+    const { planRepairPartConsume } = await import('@/lib/inventory/repair-parts-stock')
+    const plan = planRepairPartConsume({
+      repairRef: 'REP-1',
+      lines: [{ productId: 'ssd', productName: 'SSD 256GB', qty: 1, requiresSerial: true }],
+      stockFor: () => ({ warehouse: 1, shop: 0, repair_unit: 1 }),
+      assignedSerialsFor: () => [{ id: 'a1', serial: 'SNA', location: 'repair_unit' }],
+      spareSerialsFor: () => [{ id: 's1', serial: 'SN1', location: 'warehouse' }],
+    })
+    expect(plan.steps).toMatchObject([{ serialId: 'a1', from: 'repair_unit' }])
+  })
+
+  it('says how many units it found when there are none', async () => {
+    const { planRepairPartConsume } = await import('@/lib/inventory/repair-parts-stock')
+    const plan = planRepairPartConsume({
+      repairRef: 'REP-1',
+      lines: [{ productId: 'ssd', productName: 'SSD 256GB', qty: 2, requiresSerial: true }],
+      stockFor: () => ({ warehouse: 0, shop: 0, repair_unit: 0 }),
+      assignedSerialsFor: () => [],
+      spareSerialsFor: () => [{ id: 's1', serial: 'SN1', location: 'shop' }],
+    })
+    expect(plan.errors[0]).toBe('SSD 256GB: needs 2 units, 1 in the repair unit, shop or warehouse')
+  })
+})
