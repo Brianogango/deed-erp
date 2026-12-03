@@ -4,6 +4,18 @@
  */
 
 import type { LocationId } from '@/lib/store/core'
+import { inferTrackingMethod, isSerialTracking } from '@/lib/inventory-identifiers'
+
+/**
+ * Whether a repair part is taken by serial unit or by quantity. Uses the same
+ * rule as the stock counts (tracking method, serial tick, category), so the
+ * part is looked for where stock says it is. Using the serial tick alone made
+ * QC look for quantity stock of a serial-tracked part (or the reverse) and fail.
+ */
+export function partTracksSerials(product: { trackingMethod?: string | null; category?: string | null; requiresSerial?: boolean | null; unit?: string | null } | undefined | null): boolean {
+  if (!product) return false
+  return isSerialTracking(inferTrackingMethod(product))
+}
 
 type RepairPartLine = {
   productId: string
@@ -133,6 +145,12 @@ export function planRepairPartConsume(params: {
   lines: RepairPartLine[]
   stockFor: (productId: string) => StockSnapshot
   assignedSerialsFor: (productId: string) => Array<{ id: string; serial: string; location: LocationId }>
+  /**
+   * Units still free in the repair unit, shop or warehouse. Used when a part was
+   * picked without its serial being set aside (jobs picked before the tracking
+   * fix, or stock that arrived later), so QC can still take a unit.
+   */
+  spareSerialsFor?: (productId: string) => Array<{ id: string; serial: string; location: LocationId }>
 }): { steps: ConsumePlanStep[]; errors: string[] } {
   const steps: ConsumePlanStep[] = []
   const errors: string[] = []
@@ -144,11 +162,15 @@ export function planRepairPartConsume(params: {
     if (!line.productId || line.qty <= 0) continue
 
     if (line.requiresSerial) {
-      const serials = params.assignedSerialsFor(line.productId)
+      const assigned = params.assignedSerialsFor(line.productId)
         .filter(s => !usedSerialIds.has(s.id))
-        .slice(0, line.qty)
+      const order: Record<string, number> = { repair_unit: 0, shop: 1, warehouse: 2 }
+      const spare = (params.spareSerialsFor?.(line.productId) ?? [])
+        .filter(s => !usedSerialIds.has(s.id) && !assigned.some(a => a.id === s.id))
+        .sort((a, b) => (order[a.location] ?? 9) - (order[b.location] ?? 9))
+      const serials = [...assigned, ...spare].slice(0, line.qty)
       if (serials.length < line.qty) {
-        errors.push(`Missing assigned serials for ${line.productName}`)
+        errors.push(`${line.productName}: needs ${line.qty} unit${line.qty === 1 ? '' : 's'}, ${serials.length} in the repair unit, shop or warehouse`)
         continue
       }
       for (const s of serials) {
@@ -159,7 +181,7 @@ export function planRepairPartConsume(params: {
           productName: line.productName,
           serialId: s.id,
           serialNumber: s.serial,
-          from: 'repair_unit',
+          from: s.location || 'repair_unit',
           reason,
         })
       }

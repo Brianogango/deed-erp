@@ -8,7 +8,7 @@ import { allocateReceiptToPoLines, billedQtyByPoLine } from '@/lib/purchase/rece
 import type { SerialNumber, RefurbishmentJob } from '../inventory'
 import { seedSerialSpecs } from '@/lib/reconfiguration/unit-config'
 import { allocateDocNumberSync } from '@/lib/doc-numbers'
-import { planRepairPartReserve } from '@/lib/inventory/repair-parts-stock'
+import { planRepairPartReserve, partTracksSerials } from '@/lib/inventory/repair-parts-stock'
 import type { LocationId } from '../core'
 import { poHasReceivedGoods, billableQty, assertBillableQty } from '@/lib/purchase/three-way-match'
 import { contactPaymentTermsDays } from '@/lib/due-date'
@@ -452,7 +452,7 @@ export function createPurchasingActions(store: StoreDeps): Pick<AppState, 'creat
                   productId: line.productId!,
                   productName: line.productName ?? line.description,
                   qty: line.qty,
-                  requiresSerial: Boolean(product?.requiresSerial),
+                  requiresSerial: partTracksSerials(product),
                 }
               }),
               stockFor: (productId) => {

@@ -29,7 +29,7 @@ import { sync } from '../sync'
 import type { InvoiceLine, JournalEntry, Invoice } from '../finance'
 import { repairPriceChangeImpact, describeRepairPriceChange } from '@/lib/repair/document-impact'
 import { allocateDocNumberSync } from '@/lib/doc-numbers'
-import { planRepairPartReserve, planRepairPartConsume } from '@/lib/inventory/repair-parts-stock'
+import { planRepairPartReserve, planRepairPartConsume, partTracksSerials } from '@/lib/inventory/repair-parts-stock'
 import type { LocationId } from '../core'
 import { invoicePersistBody, putInvoiceWithLockRetry } from '@/lib/invoice-persist'
 import type { DeliveryJob } from '../delivery'
@@ -1199,7 +1199,7 @@ export function createRepairActions(store: StoreDeps): Pick<AppState, 'createOut
           reservedParts.forEach(part => {
             const prod = store.prodRef.current.find(x => x.id === part.productId)
             if (!prod) return
-            if (prod.requiresSerial) {
+            if (partTracksSerials(prod)) {
               // Return assigned serials back to available
               store.setSerials(prev => prev.map(s =>
                 s.productId === part.productId && s.status === 'assigned' && s.repairId === repairId
@@ -1816,7 +1816,7 @@ export function createRepairActions(store: StoreDeps): Pick<AppState, 'createOut
           const product = store.prodRef.current.find(p => p.id === line.productId)
           if (!product) continue
           
-          if (product.requiresSerial) {
+          if (partTracksSerials(product)) {
             const availableSerials = store.serialRef.current.filter(s => 
               s.productId === line.productId && 
               s.status === 'available' && 
@@ -1858,7 +1858,7 @@ export function createRepairActions(store: StoreDeps): Pick<AppState, 'createOut
             if (!line.productId) return false
             const product = store.prodRef.current.find(p => p.id === line.productId)
             if (!product) return false
-            if (product.requiresSerial) {
+            if (partTracksSerials(product)) {
               const available = store.serialRef.current.filter(s => s.productId === line.productId && s.status === 'available').length
               return available < line.qty
             } else {
@@ -2001,7 +2001,7 @@ export function createRepairActions(store: StoreDeps): Pick<AppState, 'createOut
               productId: line.productId!,
               productName: line.productName ?? line.description,
               qty: line.qty,
-              requiresSerial: Boolean(product?.requiresSerial),
+              requiresSerial: partTracksSerials(product),
             }
           })
         const reservePlan = planRepairPartReserve({
@@ -2281,7 +2281,7 @@ export function createRepairActions(store: StoreDeps): Pick<AppState, 'createOut
               productId: part.productId,
               productName: part.productName,
               qty: part.qty,
-              requiresSerial: Boolean(product?.requiresSerial),
+              requiresSerial: partTracksSerials(product),
             }
           }) : []
           // Apply consume plan against a mutable local stock snapshot so multi-line
@@ -2298,6 +2298,10 @@ export function createRepairActions(store: StoreDeps): Pick<AppState, 'createOut
             assignedSerialsFor: (productId) => store.serialRef.current
               .filter(s => s.productId === productId && s.repairId === repairId && s.status === 'assigned')
               .map(s => ({ id: s.id, serial: s.serial, location: (s.location || 'repair_unit') as LocationId })),
+            spareSerialsFor: (productId) => store.serialRef.current
+              .filter(s => s.productId === productId && s.status === 'available'
+                && (s.location === 'repair_unit' || s.location === 'shop' || s.location === 'warehouse'))
+              .map(s => ({ id: s.id, serial: s.serial, location: s.location as LocationId })),
           })
           // A failed/partial plan must not mark parts consumed — they could never
           // be re-consumed, and inventory would diverge from the repair ledger.
@@ -2443,7 +2447,7 @@ export function createRepairActions(store: StoreDeps): Pick<AppState, 'createOut
               productId: line.productId!,
               productName: line.productName ?? line.description,
               qty: line.qty,
-              requiresSerial: Boolean(product?.requiresSerial),
+              requiresSerial: partTracksSerials(product),
             }
           }),
           stockFor: (productId) => {
