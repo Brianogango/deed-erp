@@ -13,6 +13,12 @@ export const dynamic = 'force-dynamic'
 const CA_LOCATION: LocationId = 'computer_aid'
 const CA_COLLECTED: LocationId = 'computer_aid_collected'
 const CA_ISSUES: LocationId = 'computer_aid_issues'
+/**
+ * A unit Computer Aid has collected has left Deed for good: it is marked
+ * returned to its owner, so no list counts it as stock. It used to keep the
+ * status "available", and lists that go by status showed it as in stock.
+ */
+const COLLECTED_STATUS = 'returned'
 
 type CustodyStatus = 'in_custody' | 'collected' | 'with_issues' | 'returned'
 type CustodyAction = 'direct_entry' | 'transfer_in' | 'collection' | 'issue' | 'return'
@@ -136,6 +142,21 @@ function locationQty(serials: SerialRow[], bulk: BulkRow[], location: string) {
   return serialQty + bulkQty
 }
 
+const stillAvailableAfterCollection = (row: SerialRow) =>
+  row.location === CA_COLLECTED && row.status !== COLLECTED_STATUS && row.status !== 'sold'
+
+/** Mark collected units that still say "available" as returned to their owner. */
+async function settleCollectedUnits(): Promise<SerialRow[]> {
+  return withAppStateKeyLock('deed_computerAidMovements', async () => {
+    const state = await loadAppStateForWrite(['deed_serials'])
+    const rows = (Array.isArray(state.deed_serials) ? state.deed_serials : []) as SerialRow[]
+    if (!rows.some(stillAvailableAfterCollection)) return rows
+    const next = rows.map(row => stillAvailableAfterCollection(row) ? { ...row, status: COLLECTED_STATUS } : row)
+    await saveStoreKeys({ deed_serials: JSON.stringify(next) })
+    return next
+  })
+}
+
 export async function GET() {
   const auth = await requireUser()
   if ('error' in auth) return auth.error
@@ -146,8 +167,10 @@ export async function GET() {
     'deed_computerAidMovements',
   ])
   const products = (Array.isArray(state.deed_products) ? state.deed_products : []) as ProductRow[]
-  const serials = (Array.isArray(state.deed_serials) ? state.deed_serials : []) as SerialRow[]
+  let serials = (Array.isArray(state.deed_serials) ? state.deed_serials : []) as SerialRow[]
   const bulk = (Array.isArray(state.deed_bulkStock) ? state.deed_bulkStock : []) as BulkRow[]
+  // Units collected before collections marked them returned: correct them once.
+  if (serials.some(stillAvailableAfterCollection)) serials = await settleCollectedUnits()
   const movements = (Array.isArray(state.deed_computerAidMovements)
     ? state.deed_computerAidMovements
     : []) as CustodyMovement[]
@@ -304,7 +327,8 @@ export async function POST(request: NextRequest) {
         // Back in the warehouse a unit is ordinary stock, free to sell.
         serials = serials.map(row => !selectedIds.has(row.id) ? row
           : action === 'return' ? { ...row, location: destLocation, status: 'available' }
-            : { ...row, location: destLocation })
+            : action === 'collection' ? { ...row, location: destLocation, status: COLLECTED_STATUS }
+              : { ...row, location: destLocation })
         serialIds = selected.map(row => row.id)
         serialNumbers = selected.map(row => row.serial)
       } else {

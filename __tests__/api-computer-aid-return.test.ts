@@ -16,7 +16,7 @@ vi.mock('@/lib/server-store', () => {
   }
 })
 
-import { POST } from '@/app/api/inventory/computer-aid/route'
+import { GET, POST } from '@/app/api/inventory/computer-aid/route'
 
 const post = async (body: unknown) => (await POST(new NextRequest('http://x/api/inventory/computer-aid', { method: 'POST', body: JSON.stringify(body) })))!
 
@@ -111,5 +111,21 @@ describe('Warehouse → Computer Aid: units really move', () => {
     const qtyAt = (loc: string) => h.state.deed_bulkStock.filter((b: any) => b.productId === 'p-mouse' && b.location === loc).reduce((s: number, b: any) => s + b.qty, 0)
     expect(qtyAt('warehouse')).toBe(2)
     expect(qtyAt('computer_aid')).toBe(8)
+  })
+})
+
+describe('Computer Aid collection', () => {
+  it('a collected unit leaves stock: returned to its owner, not available', async () => {
+    const res = await post({ action: 'collection', productId: 'p-lap', serialIds: ['s1'], date: '2026-12-03', collectorName: 'CA', destination: 'School', releasedBy: 'Inv' })
+    expect(res.status).toBe(200)
+    expect(h.state.deed_serials.find((s: any) => s.id === 's1')).toMatchObject({ location: 'computer_aid_collected', status: 'returned' })
+  })
+
+  it('opening Computer Aid corrects units collected before, which still said available', async () => {
+    h.state.deed_serials.push({ id: 's9', serial: 'OLD1', productId: 'p-lap', location: 'computer_aid_collected', status: 'available' })
+    const res = (await GET())!
+    expect(res.status).toBe(200)
+    expect(h.state.deed_serials.find((s: any) => s.id === 's9').status).toBe('returned')
+    expect(h.state.deed_serials.find((s: any) => s.id === 's2').status).toBe('available')
   })
 })
