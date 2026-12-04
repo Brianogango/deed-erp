@@ -24,6 +24,7 @@ import { createPurchaseOrderTool } from './create-purchase-order'
 import { runReportTool } from './run-report'
 import { readQuotationTool } from './read-quotation'
 import { analyzeDocumentLinesTool } from './analyze-document-lines'
+import { paymentsReceivedTool } from './payments-received'
 
 const REGISTRY: ToolDefinition[] = [
   searchCustomersTool,
@@ -49,6 +50,7 @@ const REGISTRY: ToolDefinition[] = [
   runReportTool,
   readQuotationTool,
   analyzeDocumentLinesTool,
+  paymentsReceivedTool,
 ]
 
 const BY_NAME = new Map(REGISTRY.map(t => [t.name, t]))
