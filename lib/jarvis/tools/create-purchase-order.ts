@@ -1,6 +1,7 @@
 import 'server-only'
 
 import { z } from 'zod'
+import { wordsWhere } from '@/lib/fuzzy-search'
 import prisma from '@/lib/prisma'
 import { getNextDocNumber } from '@/lib/doc-ref-counter'
 import { resolvePOLineProducts } from '@/lib/purchase/po-prisma-sync'
@@ -57,7 +58,7 @@ async function findProduct(query: string) {
   })
   if (exact) return exact
   return prisma.product.findFirst({
-    where: { isActive: true, OR: [{ name: { contains: query, mode: 'insensitive' } }, { sku: { contains: query, mode: 'insensitive' } }] },
+    where: { isActive: true, ...(wordsWhere(query, ['name', 'sku', 'modelNumber']) ?? {}) },
     orderBy: { name: 'asc' },
   })
 }

@@ -92,15 +92,18 @@ describe('GET /api/products pagination (PERF-001)', () => {
     mockPrismaProduct.findMany.mockResolvedValue([])
 
     const res = await GET(
-      new Request('http://localhost/api/products?q=skylake&category=Laptops&active=true&kilimall=1'),
+      new Request('http://localhost/api/products?q=skylake%20hp&category=Laptops&active=true&kilimall=1'),
     )
     expect(res.status).toBe(200)
     const where = mockPrismaProduct.findMany.mock.calls[0][0].where
     expect(where.isActive).toBe(true)
     expect(where.isListedKilimall).toBe(true)
     expect(where.category).toEqual({ is: { name: { equals: 'Laptops', mode: 'insensitive' } } })
-    expect(where.OR).toHaveLength(4)
-    expect(where.OR[0]).toEqual({ name: { contains: 'skylake', mode: 'insensitive' } })
+    // Every typed word must fit one of the fields, in any order.
+    expect(where.AND).toHaveLength(2)
+    expect(where.AND[0].OR).toHaveLength(4)
+    expect(where.AND[0].OR[0]).toEqual({ name: { contains: 'skylake', mode: 'insensitive' } })
+    expect(where.AND[1].OR[1]).toEqual({ sku: { contains: 'hp', mode: 'insensitive' } })
     // count uses the same where so the total matches the filtered page
     expect(mockPrismaProduct.count).toHaveBeenCalledWith({ where })
   })

@@ -23,6 +23,7 @@ import { SalesDocTabs, SalesDocTotals, SalesDocField } from '@/components/module
 import { pricelistSelectOptions, type PriceListDef } from '@/lib/pricing/pricelist'
 import { quotationPaymentTermsDays, quotationPaymentTermsLabel } from '@/lib/sales/quotation-defaults'
 import { SalespersonCloserField } from '@/components/sales/SalespersonCloserField'
+import { productSearchText, rankBySearch } from '@/lib/fuzzy-search'
 
 // ═══════════════════════════════════════════════════════════════════════════
 // NEW QUOTATION FULL-PAGE FORM
@@ -143,7 +144,7 @@ export function NewQuotationForm({
     !customerSearch || c.name.toLowerCase().includes(customerSearch.toLowerCase()) || (c.email ?? '').toLowerCase().includes(customerSearch.toLowerCase())
   )
   const getFilteredProducts = (search: string) =>
-    products.filter(p => !search || p.name.toLowerCase().includes(search.toLowerCase()) || (p.sku ?? '').toLowerCase().includes(search.toLowerCase()))
+    rankBySearch(products, search, productSearchText, p => p.name)
   // One picker body, two presentations: an anchored popover on desktop, a
   // bottom sheet on phones (where the keyboard would otherwise cover/close it).
   const renderProductPickerBody = (lineId: string, inSheet: boolean) => {

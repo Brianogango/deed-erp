@@ -1,4 +1,5 @@
 import 'server-only'
+import { wordsWhere } from '@/lib/fuzzy-search'
 import prisma from '@/lib/prisma'
 import { loadAppState } from '@/lib/server-store'
 import { inferTrackingMethod, isSerialTracking } from '@/lib/inventory-identifiers'
@@ -29,7 +30,7 @@ export async function loadCommerceCatalog(query: CatalogQuery) {
         sellingPrice: { gt: 0 },
         ...(productId ? { id: productId } : {}),
         ...(category ? { category: { is: { name: { equals: category, mode: 'insensitive' } } } } : {}),
-        ...(q ? { OR: [{ name: { contains: q, mode: 'insensitive' } }, { sku: { contains: q, mode: 'insensitive' } }, { description: { contains: q, mode: 'insensitive' } }] } : {}),
+        ...(q ? wordsWhere(q, ['name', 'sku', 'description']) ?? {} : {}),
       },
       select: {
         id: true, sku: true, name: true, description: true, sellingPrice: true, productType: true, specs: true, updatedAt: true, trackingMethod: true,

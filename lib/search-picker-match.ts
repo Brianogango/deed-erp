@@ -1,3 +1,5 @@
+import { rankBySearch, searchScore } from '@/lib/fuzzy-search'
+
 /** Text fields SearchPicker uses to match a typed query. */
 export function searchPickerItemText(item: unknown): string {
   if (!item || typeof item !== 'object') return String(item ?? '')
@@ -12,12 +14,23 @@ export function searchPickerItemText(item: unknown): string {
     .join(' ')
 }
 
+/**
+ * Every typed word fits somewhere in the item, in any order, as the start or
+ * part of a word, ignoring separators and small typos (lib/fuzzy-search.ts):
+ * "hp mike" finds Mike's HP, "840g5" and "elitbook" find "HP EliteBook 840 G5".
+ */
 export function searchPickerMatches(item: unknown, query: string, text?: string): boolean {
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
-  if (!words.length) return true
-  // Every word somewhere in the item: "hp mike" finds Mike's HP.
-  const haystack = (text ?? searchPickerItemText(item)).toLowerCase()
-  return words.every(word => haystack.includes(word))
+  return searchScore(query, text ?? searchPickerItemText(item)) !== null
+}
+
+/** The items that fit, best first (name hits before typo hits). */
+export function searchPickerRank<T>(items: T[], query: string, extraText?: (item: T) => string): T[] {
+  return rankBySearch(
+    items,
+    query,
+    item => (extraText ? `${searchPickerItemText(item)} ${extraText(item)}` : searchPickerItemText(item)),
+    item => (item && typeof item === 'object' ? (item as Record<string, unknown>).name ?? (item as Record<string, unknown>).label : item),
+  )
 }
 
 /** Unique exact name or SKU match so typing a full label can select without a click. */
