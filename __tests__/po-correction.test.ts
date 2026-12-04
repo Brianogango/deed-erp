@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { closeRemaining, correctionBlock, describeChanges, lineChangeProblem, serverLineProblem, statusAfterLines } from '@/lib/purchase/po-correction'
 
-const line = (over: Partial<{ id: string; qty: number; qtyReceived: number; unitPrice: number; taxRate: number }> = {}) => ({
+const line = (over: Partial<{ id: string; productName: string; qty: number; qtyReceived: number; unitPrice: number; taxRate: number }> = {}) => ({
   id: 'l1', productId: 'p1', productName: 'HP 840 G3', qty: 5, qtyReceived: 0, unitPrice: 20000, taxRate: 16, ...over,
 })
 

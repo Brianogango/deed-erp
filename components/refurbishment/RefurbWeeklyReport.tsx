@@ -4,10 +4,11 @@ import { useMemo } from 'react'
 import type { RefurbishmentJob } from '@/lib/store'
 import { DataTable, type ColumnDef } from '@/components/data-table'
 import { Fa } from '@/components/icons'
-import { faChevronLeft, faChevronRight, faPrint } from '@fortawesome/free-solid-svg-icons'
+import { faPrint } from '@fortawesome/free-solid-svg-icons'
+import { PeriodPicker } from '@/components/erp/PeriodPicker'
 import {
-  buildRefurbWeeklyReport,
-  refurbWeekStart,
+  buildRefurbReport,
+  refurbDateRange,
   type CompletedRow,
   type PendingRow,
   type ReportJob,
@@ -20,12 +21,6 @@ const kes = (n: number) => `KES ${Math.round(n).toLocaleString('en-KE')}`
 const day = (iso?: string) => iso ? new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) : '—'
 const num = (n: number | null) => (n == null ? '—' : String(n))
 
-function shiftWeek(weekStart: string, weeks: number): string {
-  const d = new Date(`${weekStart}T12:00:00.000Z`)
-  d.setUTCDate(d.getUTCDate() + weeks * 7)
-  return d.toISOString().slice(0, 10)
-}
-
 const deviceCell = (j: { productName: string; serialNumber: string }) => (
   <div className="min-w-0">
     <p className="m-0 text-xs font-medium text-t1 erp-truncate" title={j.productName}>{j.productName}</p>
@@ -36,21 +31,24 @@ const refCell = (ref: string) => <span className="font-mono text-[11px] font-sem
 
 export function RefurbWeeklyReport({
   jobs,
-  weekStart,
-  onWeekChange,
+  from,
+  to,
+  onRangeChange,
   onOpenJob,
   generatedBy,
   onPrintBlocked,
 }: {
   jobs: RefurbishmentJob[]
-  weekStart: string
-  onWeekChange: (weekStart: string) => void
+  /** The period, YYYY-MM-DD (Kenya time), From and To included. */
+  from: string
+  to: string
+  onRangeChange: (range: { from: string; to: string }) => void
   onOpenJob: (id: string) => void
   generatedBy: string
   onPrintBlocked: () => void
 }) {
-  const thisWeek = refurbWeekStart(new Date())
-  const report = useMemo(() => buildRefurbWeeklyReport(jobs as ReportJob[], weekStart), [jobs, weekStart])
+  const report = useMemo(() => buildRefurbReport(jobs as ReportJob[], refurbDateRange(from, to)), [jobs, from, to])
+  const weekStart = report.weekStart
   const t = report.totals
 
   const completedCols: ColumnDef<CompletedRow>[] = [
@@ -94,11 +92,11 @@ export function RefurbWeeklyReport({
   ]
 
   const tiles: Array<[string, string | number, string?]> = [
-    ['Completed', t.completed, 'var(--success)'],
+    ['Refurbished', t.completed, 'var(--success)'],
     ['Sent for retest', t.sentForRetest],
     ['Written off', t.writeOffValue ? `${t.writtenOff} · ${kes(t.writeOffValue)}` : t.writtenOff, t.writtenOff ? 'var(--danger)' : undefined],
     ['Received', t.received],
-    [report.isCurrentWeek ? 'Pending now' : 'Open at week end', t.pending, 'var(--warning)'],
+    [report.isCurrentWeek ? 'Pending now' : 'Open at the end', t.pending, 'var(--warning)'],
     ...(t.awaitingIdentification ? [['Awaiting identification', t.awaitingIdentification, 'var(--warning)'] as [string, number, string]] : []),
     ...(t.harvested ? [['Harvested for parts', t.harvestPartsValue ? `${t.harvested} · ${kes(t.harvestPartsValue)} kept` : t.harvested] as [string, string | number]] : []),
     ['Avg days to complete', num(t.avgDaysToComplete)],
@@ -118,34 +116,17 @@ export function RefurbWeeklyReport({
   return (
     <div className="flex flex-col gap-4">
       <div className="rwr-week">
-        <div className="flex items-center gap-2">
-          <button type="button" className="btn-outline text-xs px-2.5" aria-label="Previous week" onClick={() => onWeekChange(shiftWeek(weekStart, -1))}>
-            <Fa icon={faChevronLeft} />
-          </button>
-          <div className="min-w-[180px] text-center">
-            <p className="m-0 text-sm font-semibold text-t1">{report.label}</p>
-            <p className="m-0 text-[11px] text-t3">{report.isCurrentWeek ? 'This week (so far)' : 'Monday – Sunday'}</p>
-          </div>
+        <PeriodPicker from={from} to={to} onChange={onRangeChange} label="Report period" />
+        <div className="flex flex-col items-end gap-1">
+          <p className="m-0 text-[11px] text-t3">{report.label}{report.isCurrentWeek ? ' (so far)' : ''}</p>
           <button
             type="button"
-            className="btn-outline text-xs px-2.5"
-            aria-label="Next week"
-            disabled={weekStart >= thisWeek}
-            onClick={() => onWeekChange(shiftWeek(weekStart, 1))}
+            className="btn-primary text-xs"
+            onClick={() => { if (!printRefurbWeeklyReport(report, generatedBy)) onPrintBlocked() }}
           >
-            <Fa icon={faChevronRight} />
+            <Fa icon={faPrint} className="mr-1.5" />Print / PDF
           </button>
-          {weekStart !== thisWeek && (
-            <button type="button" className="btn-ghost text-xs" onClick={() => onWeekChange(thisWeek)}>This week</button>
-          )}
         </div>
-        <button
-          type="button"
-          className="btn-primary text-xs"
-          onClick={() => { if (!printRefurbWeeklyReport(report, generatedBy)) onPrintBlocked() }}
-        >
-          <Fa icon={faPrint} className="mr-1.5" />Print / PDF
-        </button>
       </div>
 
       <div className="rwr-tiles">
@@ -169,13 +150,13 @@ export function RefurbWeeklyReport({
       <div className="rwr-col">
       {section('Completed', report.completed.length,
         <DataTable tableId="refurb-report-completed" columns={completedCols} rows={report.completed} rowKey={c => c.id} hideSearch hideColumnFilters
-          onRowClick={c => onOpenJob(c.id)} emptyMessage="No machines completed this week" exportTitle={`Refurbishment completed ${report.label}`} exportFilename={`refurb-completed-${weekStart}`} />,
-        'Marked ready in this week. Days = from intake to ready.')}
+          onRowClick={c => onOpenJob(c.id)} emptyMessage="No machines refurbished in this period" exportTitle={`Refurbishment completed ${report.label}`} exportFilename={`refurb-completed-${weekStart}`} />,
+        'Marked ready in this period. Days = from intake to ready.')}
 
-      {section(report.isCurrentWeek ? 'Pending' : 'Open at the end of the week', report.pending.length,
+      {section(report.isCurrentWeek ? 'Pending' : 'Open at the end of the period', report.pending.length,
         <DataTable tableId="refurb-report-pending" columns={pendingCols} rows={report.pending} rowKey={p => p.id} hideSearch hideColumnFilters
           onRowClick={p => onOpenJob(p.id)} emptyMessage="Nothing pending" exportTitle={`Refurbishment pending ${report.label}`} exportFilename={`refurb-pending-${weekStart}`} />,
-        report.isCurrentWeek ? 'Not yet ready, oldest first. Over 7 days in amber, over 14 in red.' : 'Received by the end of the week and not finished by then.')}
+        report.isCurrentWeek ? 'Not yet ready, oldest first. Over 7 days in amber, over 14 in red.' : 'Received by the end of the period and not finished by then.')}
 
       </div>
       <div className="rwr-col">

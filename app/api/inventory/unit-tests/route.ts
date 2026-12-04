@@ -1,3 +1,5 @@
+import { buildTestResults } from '@/lib/inventory/test-results'
+import { refurbDateRange } from '@/lib/refurbishment/weekly-report'
 import { NextRequest, NextResponse } from 'next/server'
 import { getRequiredSession, requirePermission, withApiErrorHandling } from '@/lib/auth/api'
 import { userCan } from '@/lib/auth/can'
@@ -36,6 +38,15 @@ export async function GET(req: NextRequest) {
   return withApiErrorHandling(async () => {
     await getRequiredSession()
     const serialId = req.nextUrl.searchParams.get('serialId')?.trim()
+    // Results for a period: ?report=1&from=YYYY-MM-DD&to=YYYY-MM-DD (Kenya days, both included).
+    if (req.nextUrl.searchParams.get('report')) {
+      const ymd = /^\d{4}-\d{2}-\d{2}$/
+      const from = req.nextUrl.searchParams.get('from') ?? ''
+      const to = req.nextUrl.searchParams.get('to') ?? ''
+      if (!ymd.test(from) || !ymd.test(to)) return NextResponse.json({ error: 'Pick a From and a To date' }, { status: 400 })
+      const range = refurbDateRange(from, to)
+      return NextResponse.json({ report: buildTestResults(await loadUnitTests(), range), label: range.label })
+    }
     const [tests, settings] = await Promise.all([loadUnitTests(), loadTestSettings()])
     if (serialId) return NextResponse.json({ tests: testsForSerial(tests, serialId), settings })
     return NextResponse.json({ briefs: briefs(tests), settings })

@@ -22,10 +22,11 @@ import { RefurbProductPicker } from '@/components/refurbishment/RefurbProductPic
 import { Confirm, Modal, Field, Textarea, ModuleSkeleton, useMounted, ModuleHeader, TabBar } from '@/components/ui'
 import { refurbNextStep, refurbFlowProgress, REFURB_FLOW_STEPS } from '@/lib/refurbishment/next-step'
 import { RefurbWeeklyReport } from '@/components/refurbishment/RefurbWeeklyReport'
+import { TestResultsReport } from '@/components/refurbishment/TestResultsReport'
 import { IdentifyUnitModal } from '@/components/refurbishment/IdentifyUnitModal'
 import { cameInUnidentified, isStandInProduct } from '@/lib/refurbishment/unidentified'
 import { HarvestPartsModal } from '@/components/refurbishment/HarvestPartsModal'
-import { refurbWeekStart } from '@/lib/refurbishment/weekly-report'
+import { periodRange } from '@/lib/finance/period-range'
 import { StatusBadge, RecordHeader, PrimaryActionButton, SecondaryActionMenu } from '@/components/erp'
 import { MoveSerialProductModal } from '@/components/inventory/MoveSerialProductModal'
 import { DataTable, type ColumnDef, type PrimaryFilterConfig } from '@/components/data-table'
@@ -111,9 +112,14 @@ function RefurbishmentContent() {
   const [jobSearch, setJobSearchValue] = useUrlUiState('q', '')
   const setJobSearch = (value: string) => setJobSearchValue(value, { queryPatch: { page: null } })
   const [viewValue, setViewValue] = useUrlUiState('view', 'jobs')
-  const view: 'jobs' | 'report' | 'bench' = viewValue === 'report' ? 'report' : viewValue === 'bench' ? 'bench' : 'jobs'
-  const [reportWeekValue, setReportWeek] = useUrlUiState('week', '')
-  const reportWeek = /^\d{4}-\d{2}-\d{2}$/.test(reportWeekValue) ? refurbWeekStart(`${reportWeekValue}T12:00:00.000Z`) : refurbWeekStart(new Date())
+  const view: 'jobs' | 'report' | 'bench' | 'results' = viewValue === 'report' ? 'report' : viewValue === 'bench' ? 'bench' : viewValue === 'results' ? 'results' : 'jobs'
+  // Report period (YYYY-MM-DD, From and To included); this week until one is picked.
+  const [reportFromValue, setReportFrom] = useUrlUiState('from', '')
+  const [reportToValue] = useUrlUiState('to', '')
+  const isYmd = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v)
+  const defaultRange = periodRange('this_week')
+  const reportFrom = isYmd(reportFromValue) ? reportFromValue : defaultRange.from
+  const reportTo = isYmd(reportToValue) ? reportToValue : defaultRange.to
   const [pageValue, setPageValue] = useUrlUiState('page', '1')
   const page = Math.max(1, Number.parseInt(pageValue, 10) || 1)
   const setPage = (value: number) => setPageValue(String(Math.max(1, value)))
@@ -1095,9 +1101,9 @@ function RefurbishmentContent() {
         color="#8B5CF6"
       />
       <TabBar
-        tabs={[{ id: 'jobs', label: 'Jobs' }, { id: 'bench', label: 'Test bench' }, { id: 'report', label: 'Weekly report' }]}
+        tabs={[{ id: 'jobs', label: 'Jobs' }, { id: 'bench', label: 'Test bench' }, { id: 'results', label: 'Test results' }, { id: 'report', label: 'Refurbishment report' }]}
         active={view}
-        onChange={id => setViewValue(id === 'report' ? 'report' : id === 'bench' ? 'bench' : 'jobs')}
+        onChange={id => setViewValue(id === 'report' || id === 'bench' || id === 'results' ? id : 'jobs')}
         ariaLabel="Refurbishment sections"
       />
       {view === 'bench' ? (
@@ -1112,12 +1118,21 @@ function RefurbishmentContent() {
             notify={(m, t) => showToast(m, t ?? 'success')}
           />
         </div>
+      ) : view === 'results' ? (
+        <div className="mod-body p-3 sm:p-4">
+          <TestResultsReport
+            from={reportFrom}
+            to={reportTo}
+            onRangeChange={r => setReportFrom(r.from, { queryPatch: { to: r.to } })}
+          />
+        </div>
       ) : view === 'report' ? (
         <div className="mod-body p-3 sm:p-4">
           <RefurbWeeklyReport
             jobs={refurbishmentJobs}
-            weekStart={reportWeek}
-            onWeekChange={setReportWeek}
+            from={reportFrom}
+            to={reportTo}
+            onRangeChange={r => setReportFrom(r.from, { queryPatch: { to: r.to } })}
             onOpenJob={id => setActiveId(id)}
             generatedBy={currentUser?.name ?? 'ERP'}
             onPrintBlocked={() => showToast('Allow pop-ups for this site to print the report', 'error')}

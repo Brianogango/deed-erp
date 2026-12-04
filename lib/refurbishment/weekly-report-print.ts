@@ -16,7 +16,7 @@ function refurbWeeklyReportHtml(r: RefurbWeeklyReport, generatedBy: string): str
   const t = r.totals
   const tiles = [
     ['Completed', t.completed], ['Sent for retest', t.sentForRetest], ['Written off', t.writeOffValue ? `${t.writtenOff} · ${kes(t.writeOffValue)}` : t.writtenOff],
-    ['Received', t.received], [r.isCurrentWeek ? 'Pending now' : 'Open at week end', t.pending],
+    ['Received', t.received], [r.isCurrentWeek ? 'Pending now' : 'Open at the end', t.pending],
     ...(t.awaitingIdentification ? [['Awaiting identification', t.awaitingIdentification]] : []),
     ...(t.harvested ? [['Harvested for parts', t.harvestPartsValue ? `${t.harvested} · ${kes(t.harvestPartsValue)} kept` : t.harvested]] : []),
     ['Avg days to complete', num(t.avgDaysToComplete)], ['Parts cost (completed)', kes(t.partsCostCompleted)],
@@ -34,13 +34,13 @@ function refurbWeeklyReportHtml(r: RefurbWeeklyReport, generatedBy: string): str
   .mono { font-family: ui-monospace, Menlo, monospace; font-size: 11px; } .warn { color: #b45309; }
   @media print { body { margin: 10mm; } h2 { break-after: avoid; } tr { break-inside: avoid; } }
 </style></head><body>
-<h1>Refurbishment — weekly report</h1>
+<h1>Refurbishment report</h1>
 <p class="sub">${esc(r.label)} · generated ${esc(new Date().toLocaleString('en-GB'))} by ${esc(generatedBy)}</p>
 <div class="tiles">${tiles.map(([k, v]) => `<div class="tile"><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join('')}</div>
 ${table('Completed', ['Ref', 'Device', 'Serial', 'Technician', 'Received', 'Completed', 'Days', 'Parts cost'],
     r.completed.map(c => [esc(c.ref), esc(c.productName), `<span class="mono">${esc(c.serialNumber)}</span>`, esc(c.assignedTechnicianName || '—'), day(c.intakeDate), day(c.completedDate), num(c.daysToComplete), kes(c.cost)]),
-    'No machines completed this week')}
-${table(r.isCurrentWeek ? 'Pending' : 'Open at the end of the week', ['Ref', 'Device', 'Serial', 'Technician', 'Stage', 'Age (days)', 'Waiting for'],
+    'No machines refurbished in this period')}
+${table(r.isCurrentWeek ? 'Pending' : 'Open at the end of the period', ['Ref', 'Device', 'Serial', 'Technician', 'Stage', 'Age (days)', 'Waiting for'],
     r.pending.map(p => [esc(p.ref), esc(p.productName), `<span class="mono">${esc(p.serialNumber)}</span>`, esc(p.assignedTechnicianName || 'Unassigned'), esc(p.stage), num(p.ageDays), p.waitingParts.length ? `<span class="warn">${esc(p.waitingParts.join(', '))}</span>` : '—']),
     'Nothing pending')}
 ${table('Technicians', ['Technician', 'Completed', 'Written off', 'Still open', 'Avg days'],
@@ -49,7 +49,7 @@ ${table('Technicians', ['Technician', 'Completed', 'Written off', 'Still open', 
 ${table('Written off', ['Ref', 'Device', 'Serial', 'Technician', 'Value written off', 'Reason'],
     r.writtenOff.map(w => [esc(w.ref), esc(w.productName), `<span class="mono">${esc(w.serialNumber)}</span>`, esc(w.assignedTechnicianName || '—'), w.writeOffCost ? kes(w.writeOffCost) : '—', esc(writeOffReason(w) || '—')]),
     'Nothing written off')}
-${table('Received this week', ['Ref', 'Device', 'Serial', 'Issue'],
+${table('Received', ['Ref', 'Device', 'Serial', 'Issue'],
     r.received.map(j => [esc(j.ref), esc(j.productName), `<span class="mono">${esc(j.serialNumber)}</span>`, esc(j.intakeIssueDescription || '—')]),
     'No machines received')}
 </body></html>`
