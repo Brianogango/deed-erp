@@ -1,4 +1,5 @@
 import 'server-only'
+import { diaCalendar } from '../calendar'
 
 import { z } from 'zod'
 import prisma from '@/lib/prisma'
@@ -44,7 +45,7 @@ type Report = {
 type Denied = { ok: false; message: string }
 
 function range(input: Input): { from: Date; to: Date; label: { from: string; to: string } } {
-  const today = new Date().toISOString().slice(0, 10)
+  const today = diaCalendar().today
   const monthStart = `${today.slice(0, 8)}01`
   const from = input.fromDate ?? monthStart
   const to = input.toDate ?? today
