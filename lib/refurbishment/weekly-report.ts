@@ -114,7 +114,25 @@ export type RefurbWeeklyReport = {
 }
 
 export function buildRefurbWeeklyReport(jobs: ReportJob[], weekStart: string, now: Date = new Date()): RefurbWeeklyReport {
-  const { from, to, label } = refurbWeekRange(weekStart)
+  return buildRefurbReport(jobs, { ...refurbWeekRange(weekStart), start: weekStart }, now)
+}
+
+/**
+ * Any run of days, From and To included, Kenya time ("YYYY-MM-DD"). The
+ * dates are swapped when typed the wrong way round.
+ */
+export function refurbDateRange(fromYmd: string, toYmd: string): { from: number; to: number; label: string; start: string } {
+  const [a, b] = fromYmd <= toYmd ? [fromYmd, toYmd] : [toYmd, fromYmd]
+  const from = Date.parse(`${a}T00:00:00.000Z`) - EAT_MS
+  const to = Date.parse(`${b}T00:00:00.000Z`) - EAT_MS + DAY_MS
+  const fmt = (ms: number) => new Date(ms + EAT_MS).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+  return { from, to, start: a, label: a === b ? fmt(from) : `${fmt(from)} – ${fmt(to - DAY_MS)}` }
+}
+
+/** The report for any range: what was finished in it, what was open at its end, who did the work. */
+export function buildRefurbReport(jobs: ReportJob[], range: { from: number; to: number; label: string; start: string }, now: Date = new Date()): RefurbWeeklyReport {
+  const { from, to, label } = range
+  const weekStart = range.start
   const nowMs = now.getTime()
   const isCurrentWeek = nowMs >= from && nowMs < to
   // Open at the end of the week (or now, for the current week): taken in by
