@@ -44,6 +44,7 @@ import {
   faUsers,
 } from '@fortawesome/free-solid-svg-icons'
 import { userCan } from '@/lib/auth/can'
+import { productSearchText, rankBySearch } from '@/lib/fuzzy-search'
 
 // Reusable styled action button for modal footers
 function ActionBtn({ onClick, color, shadow, children, disabled }: {
@@ -379,7 +380,7 @@ function ProductPicker({ value, productId, onSelect, products, requireInventory,
   // capped) instead of showing nothing — the whole point of picking FROM
   // inventory is being able to see what's there without knowing a name first.
   const matches = query.length > 0
-    ? products.filter(p => p.isActive && (p.name.toLowerCase().includes(query.toLowerCase()) || p.sku.toLowerCase().includes(query.toLowerCase()))).slice(0, 8)
+    ? rankBySearch(products.filter(p => p.isActive), query, productSearchText, p => p.name).slice(0, 8)
     : [...products].filter(p => p.isActive).sort((a, b) => a.name.localeCompare(b.name)).slice(0, 8)
 
   useEffect(() => { setQuery(value) }, [value])

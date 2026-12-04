@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react'
 import { Field, Input, Modal, Select, Textarea } from '@/components/ui'
+import { productSearchText, searchFits } from '@/lib/fuzzy-search'
 
 type Action = 'direct_entry' | 'transfer_in' | 'collection' | 'issue' | 'return'
 type Product = { id: string; name: string; sku: string; requiresSerial: boolean }
@@ -66,7 +67,7 @@ export default function ComputerAidCustodyPanel() {
     const query = productSearch.trim().toLowerCase()
     const pool = fromCustody ? data.products.filter(p => (custodyQty.get(p.id) ?? 0) > 0) : data.products
     if (!query) return pool
-    return pool.filter(p => `${p.name} ${p.sku}`.toLowerCase().includes(query))
+    return pool.filter(p => searchFits(query, productSearchText(p)))
   }, [data.products, productSearch, fromCustody, custodyQty])
   const toggleTransferProduct = (productId: string) => setTransferItems(items => {
     if (items[productId]) {

@@ -2,6 +2,7 @@ import { calcStockByLocation, type BulkStockLevel, type SerialNumber, type Stock
 import { inferTrackingMethod, isSerialTracking, type TrackingMethod } from '@/lib/inventory-identifiers'
 import { inferProductKind } from '@/lib/product-kind'
 import type { LocationId } from '@/lib/store'
+import { productSearchText, searchFits } from '@/lib/fuzzy-search'
 
 export type StockAvailabilityFilter =
   | 'all'
@@ -161,9 +162,7 @@ export function productMatchesSearch(
 ): boolean {
   const q = search.trim().toLowerCase()
   if (!q) return true
-  if (product.name.toLowerCase().includes(q)) return true
-  if (product.sku.toLowerCase().includes(q)) return true
-  if ((product.barcode || '').toLowerCase().includes(q)) return true
+  if (searchFits(q, productSearchText(product))) return true
   return serials.some(s =>
     s.productId === product.id && (
       String(s.serial || '').toLowerCase().includes(q) ||

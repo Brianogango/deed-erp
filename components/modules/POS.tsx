@@ -34,6 +34,7 @@ import { PosWarrantyActions } from '@/components/pos/PosWarrantyActions'
 import { WARRANTY_SUPPORT_PHONE } from '@/lib/warranty/e-warranty'
 import { normalizeMpesaPhone } from '@/lib/mpesa/phone'
 import { MAX_SPLIT_TENDERS, TENDER_LABEL, fillLastTender, posTenders, splitProblem, tenderTotalsByMethod, tendersLabel, type PosTenderMethod } from '@/lib/pos-tenders'
+import { productSearchText, searchFits } from '@/lib/fuzzy-search'
 
 // Phones list products as rows, so a page holds twice as many as the old cards.
 const POS_MOBILE_PAGE_SIZE = 12
@@ -417,9 +418,7 @@ export default function PointOfSale() {
   const filteredProducts = sellable.filter(p => {
     const matchCat = category === 'All' || categoryOf(p) === category
     const matchSearch = !searchTerm
-      || p.name.toLowerCase().includes(searchTerm)
-      || (p.barcode || '').toLowerCase().includes(searchTerm)
-      || (p.sku || '').toLowerCase().includes(searchTerm)
+      || searchFits(searchTerm, productSearchText(p))
       || serialMatchByProduct.has(p.id)
     return matchCat && matchSearch
   })

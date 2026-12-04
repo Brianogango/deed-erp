@@ -45,6 +45,7 @@ import { getCategoryMarkupPct, quoteSalePriceFromCost, autoSalePriceFromCost } f
 import { reviewSalePrice } from '@/lib/pricing/latest-cost-review'
 import { useUrlRecordId, useUrlUiPatch, useUrlUiState } from '@/hooks/useUrlRecordId'
 import dynamic from 'next/dynamic'
+import { productSearchText, searchFits } from '@/lib/fuzzy-search'
 const InboundImport = dynamic(() => import('@/components/inventory/InboundImport'), { ssr: false })
 
 type MainTab = 'warehouse_view' | 'parts_requests' | 'product_master' | 'movements' | 'product_catalog' | 'opening_stock' | 'stock_in' | 'stock_out' | 'transfers' | 'adjustments' | 'checkouts' | 'stock_take' | 'reports'
@@ -463,7 +464,7 @@ function InventoryContent() {
       return (
         s.serial.toLowerCase().includes(q) ||
         String(s.barcode || '').toLowerCase().includes(q) ||
-        s.productName.toLowerCase().includes(q)
+        searchFits(q, s.productName)
       )
     })
   }, [filteredTrackedSerials, serialReportStatus, serialReportSearch])
@@ -658,7 +659,7 @@ function InventoryContent() {
       ))
       .filter(({ product }) => matchesCondition(product, viewPrefs.condition))
       .filter(({ product }) => catalogCatFilter === 'All' || product.category === catalogCatFilter)
-      .filter(({ product }) => !q || product.name.toLowerCase().includes(q) || product.sku.toLowerCase().includes(q) || product.barcode?.toLowerCase().includes(q))
+      .filter(({ product }) => !q || searchFits(q, productSearchText(product)))
       .map(({ product, qty }) => ({
         product,
         sortKey: {
@@ -1277,7 +1278,7 @@ function InventoryContent() {
           if (!q) return true
           const prod = products.find(p => p.id === s.productId)
           return (
-            s.productName.toLowerCase().includes(q) ||
+            searchFits(q, `${s.productName} ${prod ? productSearchText(prod) : ''}`) ||
             s.serial.toLowerCase().includes(q) ||
             (s.sku ?? '').toLowerCase().includes(q) ||
             (s.barcode ?? '').toLowerCase().includes(q) ||
@@ -1287,11 +1288,7 @@ function InventoryContent() {
         }
         const productMatches = (p: { name: string; sku?: string; barcode?: string | null }) => {
           if (!q) return true
-          return (
-            p.name.toLowerCase().includes(q) ||
-            (p.sku ?? '').toLowerCase().includes(q) ||
-            (p.barcode ?? '').toLowerCase().includes(q)
-          )
+          return searchFits(q, productSearchText(p))
         }
         const filteredWarehouseSerials = warehouseSerials.filter(serialMatches)
         const filteredIssuesSerials = issuesSerials.filter(serialMatches)

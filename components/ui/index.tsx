@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom'
 import { useAnchoredMenu } from '@/lib/data-table/use-anchored-menu'
 import { useOverlayDismiss } from '@/lib/overlay-dismiss'
 import { exportToPDF, exportToExcel, ExportRow } from '@/lib/export-utils'
-import { searchPickerExactMatch, searchPickerItemText, searchPickerMatches } from '@/lib/search-picker-match'
+import { searchPickerExactMatch, searchPickerRank } from '@/lib/search-picker-match'
 import { onVisibleViewportChange, visibleViewportBand } from '@/lib/visible-viewport'
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1548,7 +1548,7 @@ export function SearchPicker<T extends { id: string }>({
   const filtered = useMemo(
     () => (selectedLabel && query === selectedLabel
       ? items
-      : items.filter(item => searchPickerMatches(item, query, searchText ? `${searchPickerItemText(item)} ${searchText(item)}` : undefined))),
+      : searchPickerRank(items, query, searchText)),
     [items, query, searchText, selectedLabel],
   )
 

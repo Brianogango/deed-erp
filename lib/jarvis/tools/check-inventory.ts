@@ -1,6 +1,7 @@
 import 'server-only'
 
 import { z } from 'zod'
+import { wordsWhere } from '@/lib/fuzzy-search'
 import prisma from '@/lib/prisma'
 import type { ToolDefinition } from '../types'
 
@@ -31,11 +32,7 @@ export const checkInventoryTool: ToolDefinition = {
     const products = await prisma.product.findMany({
       where: {
         isActive: true,
-        OR: [
-          { name: { contains: query, mode: 'insensitive' } },
-          { sku: { contains: query, mode: 'insensitive' } },
-          { barcode: { contains: query, mode: 'insensitive' } },
-        ],
+        ...(wordsWhere(query, ['name', 'sku', 'barcode', 'modelNumber']) ?? {}),
       },
       take,
       orderBy: { name: 'asc' },

@@ -1,5 +1,6 @@
 import { compressedJson } from '@/lib/http/compressed-json'
 import { NextResponse } from 'next/server'
+import { wordsWhere } from '@/lib/fuzzy-search'
 import prisma from '@/lib/prisma'
 import { getRequiredSession, withApiErrorHandling, requirePermission } from '@/lib/auth/api'
 import { productSchema, validate } from '@/lib/validation'
@@ -59,16 +60,8 @@ export async function GET(request: Request) {
     const category = searchParams.get('category')?.trim()
     const active = searchParams.get('active')
     const where: Record<string, unknown> = {
-      ...(q
-        ? {
-            OR: [
-              { name: { contains: q, mode: 'insensitive' } },
-              { sku: { contains: q, mode: 'insensitive' } },
-              { barcode: { contains: q, mode: 'insensitive' } },
-              { modelNumber: { contains: q, mode: 'insensitive' } },
-            ],
-          }
-        : {}),
+      // Every typed word in name, SKU, barcode or model number, any order.
+      ...(q ? wordsWhere(q, ['name', 'sku', 'barcode', 'modelNumber']) ?? {} : {}),
       ...(category ? { category: { is: { name: { equals: category, mode: 'insensitive' } } } } : {}),
       ...(active === 'true' || active === 'false' ? { isActive: active === 'true' } : {}),
       ...(searchParams.has('kilimall')

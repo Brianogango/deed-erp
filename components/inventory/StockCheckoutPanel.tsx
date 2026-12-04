@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react'
 import { Field, Input, Modal, Select, Textarea } from '@/components/ui'
+import { productSearchText, searchFits } from '@/lib/fuzzy-search'
 
 type Product = { id: string; name: string; sku: string; serialized: boolean }
 type Serial = { id: string; serial: string; productId: string; location: string; barcode?: string; sku?: string; assetTag?: string; status?: string; heldFor?: string }
@@ -57,7 +58,7 @@ export default function StockCheckoutPanel() {
     const query = productSearch.trim().toLowerCase()
     if (!query) return data.products
     const viaSerial = new Set(serialMatches.map(s => s.productId))
-    return data.products.filter(p => viaSerial.has(p.id) || `${p.name} ${p.sku}`.toLowerCase().includes(query))
+    return data.products.filter(p => viaSerial.has(p.id) || searchFits(query, productSearchText(p)))
   }, [data.products, productSearch, serialMatches])
   const locationLabel = (loc: string) => locations.find(l => l.value === loc)?.label ?? loc.replace(/_/g, ' ')
   /** Select the unit's product, its location as the source, and tick the unit. */
