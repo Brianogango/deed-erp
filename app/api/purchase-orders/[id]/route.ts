@@ -9,6 +9,7 @@ import { mergeScreenExtras } from '@/lib/screen-extras'
 import { Prisma } from '@prisma/client'
 import { resolvePOLineProducts } from '@/lib/purchase/po-prisma-sync'
 import { userCan } from '@/lib/auth/can'
+import { serverLineProblem } from '@/lib/purchase/po-correction'
 
 /** PO statuses that must never be removed from the record (audit FIN-003). */
 const PROTECTED_PO_STATUSES = new Set(['partial', 'received'])
@@ -64,7 +65,8 @@ const CLIENT_STATUS_TRANSITIONS: Record<string, readonly string[]> = {
   draft: ['draft', 'sent', 'confirmed', 'cancelled'],
   sent: ['sent', 'confirmed', 'cancelled'],
   confirmed: ['confirmed', 'cancelled'],
-  partial: ['partial', 'cancelled'],
+  // partial → received: a correction closed what will not be delivered (checked below).
+  partial: ['partial', 'received', 'cancelled'],
   received: ['received'],
   cancelled: ['cancelled'],
 }
@@ -143,6 +145,18 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     if (body.notes !== undefined) data.notes = body.notes == null ? null : String(body.notes).trim().slice(0, 5_000)
     if (PO_WRITABLE_EXTRA_KEYS.some(key => key in body)) {
       data.screenExtras = mergeScreenExtras(existing.screenExtras, body, PO_WRITABLE_EXTRA_KEYS) ?? Prisma.DbNull
+    }
+
+    if (Array.isArray(body.lines)) {
+      const lineProblem = serverLineProblem(String(existing.status), existing.items as any[], body.lines)
+      if (lineProblem) return NextResponse.json({ error: lineProblem }, { status: 409 })
+    }
+    if (data.status === 'received' && existing.status === 'partial') {
+      const lines: any[] = Array.isArray(body.lines) ? body.lines : existing.items.map((i: any) => ({ qty: i.qtyOrdered, id: i.id }))
+      const receivedFor = (l: any) => Number(existing.items.find((i: any) => i.id === l.id || (l.productId && i.productId === l.productId))?.qtyReceived) || 0
+      if (lines.some(l => receivedFor(l) < Math.floor(Number(l.qty) || 0))) {
+        return NextResponse.json({ error: 'Some of this order has not arrived yet. Close the rest first.' }, { status: 409 })
+      }
     }
 
     if (Array.isArray(body.lines)) {

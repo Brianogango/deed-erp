@@ -3,7 +3,7 @@ import ProductFormModal from '@/components/inventory/ProductFormModal'
 import { canCreateProductFromSales } from '@/lib/sales/similar-products'
 import { useEffect, useRef, useState } from 'react'
 import { usePurchase } from './PurchaseContext'
-import { Modal, Field, Input, Confirm, PanelHeader, StatusStepper, SearchPicker } from '@/components/ui'
+import { Modal, Field, Input, Textarea, Confirm, PanelHeader, StatusStepper, SearchPicker } from '@/components/ui'
 import { LOCATIONS, CATEGORY_CONFIG, type CategoryId, fmtKes, fmtDate } from '@/lib/store'
 import { invoiceDocState, invoicePaymentStatus, invoiceResidual, displayDocRef, PAYMENT_STATUS_LABELS } from '@/lib/odoo-sales-flow'
 import { downloadPoPdf, downloadRfqPdf } from '@/lib/purchase-pdf'
@@ -20,6 +20,7 @@ import {
   faWarehouse, faBarcode, faWrench, faPhone, faLocationDot, faEnvelope, faStar,
 } from '@/components/icons'
 import { userCan } from '@/lib/auth/can'
+import { closeRemaining, correctionBlock, describeChanges, lineRules, statusAfterLines } from '@/lib/purchase/po-correction'
 
 const PO_STEPS = ['RFQ', 'RFQ Sent', 'Purchase Order', 'Received', 'Billed']
 const PO_STEP_IDX: Record<string,number> = { draft:0, sent:1, confirmed:2, partial:3, received:3 }
@@ -96,6 +97,9 @@ export default function POFormView() {
   const canCreateProduct = canCreateProductFromSales(currentUser?.role)
   const [creatingProductName, setCreatingProductName] = useState<string | null>(null)
   const [actionBusy, setActionBusy] = useState<string | null>(null)
+  // Correcting a confirmed or part-received order (lib/purchase/po-correction.ts).
+  const [correctionAsk, setCorrectionAsk] = useState<null | 'correct' | 'close'>(null)
+  const [correctionReason, setCorrectionReason] = useState('')
   const [showBillModal, setShowBillModal] = useState(false)
   const [billQtys, setBillQtys] = useState<Record<string, string>>({})
   const [creatingBill, setCreatingBill] = useState(false)
@@ -206,7 +210,53 @@ export default function POFormView() {
     setReturnReason(''); setReturnScanInput({}); setReturnCollectedBy(''); setReturnCollectedDate(''); setReturnPickupNotes(''); setShowReturnModal(true)
   }
 
-    const canEdit        = activePO.status === 'draft' || activePO.status === 'sent'
+    const correcting     = !!activePO.correction
+    const canEdit        = activePO.status === 'draft' || activePO.status === 'sent' || correcting
+    const correctionNote = correctionBlock(activePO, { hasBill: !!linkedBill })
+    const canCorrect     = !correcting && !correctionNote && userCan(currentUser, 'manageProcurement')
+    const canCloseRest   = !correcting && activePO.status === 'partial' && !linkedBill && userCan(currentUser, 'manageProcurement')
+    const actorName      = currentUser?.name ?? 'Someone'
+    const startCorrection = () => {
+      const reason = correctionReason.trim()
+      if (reason.length < 3) { showToast('Say why the order is being corrected', 'error'); return }
+      updatePO(activePO.id, { correction: { reason, by: currentUser?.id ?? '', byName: actorName, at: new Date().toISOString(), before: activePO.lines.map(l => ({ id: l.id, productId: l.productId, productName: l.productName, qty: l.qty, qtyReceived: l.qtyReceived, unitPrice: l.unitPrice, taxRate: l.taxRate })) } })
+      setCorrectionAsk(null); setCorrectionReason('')
+      showToast('Correcting the order: change what has not arrived, then press Finish correction')
+    }
+    const finishCorrection = () => {
+      const open = activePO.correction
+      if (!open) return
+      const changes = describeChanges(open.before, activePO.lines)
+      const corrections = changes.length ? [...(activePO.corrections ?? []), { reason: open.reason, byName: open.byName, at: new Date().toISOString(), changes }] : (activePO.corrections ?? [])
+      updatePO(activePO.id, { correction: null, corrections, status: statusAfterLines(activePO.status, activePO.lines) as typeof activePO.status })
+      showToast(changes.length ? `Correction saved: ${changes.length} change${changes.length === 1 ? '' : 's'}` : 'Nothing was changed')
+    }
+    const undoCorrection = () => {
+      const open = activePO.correction
+      if (!open) return
+      // Lines added during the correction go; the rest return to how they were.
+      const lines = open.before.map(was => {
+        const now = activePO.lines.find(l => l.id === was.id)
+        const base = now ?? { ...was, requiresSerial: false, subtotal: 0 }
+        return { ...base, qty: was.qty, unitPrice: was.unitPrice, taxRate: was.taxRate, subtotal: was.qty * was.unitPrice }
+      })
+      const subtotal = lines.reduce((n, l) => n + l.subtotal, 0)
+      const taxTotal = lines.reduce((n, l) => n + l.subtotal * (Number(l.taxRate) || 0) / 100, 0)
+      updatePO(activePO.id, { correction: null, lines, subtotal, taxTotal, total: subtotal + taxTotal })
+      showToast('Correction undone')
+    }
+    const closeRest = () => {
+      const reason = correctionReason.trim()
+      if (reason.length < 3) { showToast('Say why the rest will not be delivered', 'error'); return }
+      const before = activePO.lines.map(l => ({ id: l.id, productId: l.productId, productName: l.productName, qty: l.qty, qtyReceived: l.qtyReceived, unitPrice: l.unitPrice, taxRate: l.taxRate }))
+      const kept = closeRemaining(activePO.lines).map(l => ({ ...l, subtotal: l.qty * l.unitPrice }))
+      const subtotal = kept.reduce((n, l) => n + l.subtotal, 0)
+      const taxTotal = kept.reduce((n, l) => n + l.subtotal * (Number(l.taxRate) || 0) / 100, 0)
+      const changes = ['Closed what was not delivered', ...describeChanges(before, kept)]
+      updatePO(activePO.id, { lines: kept, subtotal, taxTotal, total: subtotal + taxTotal, status: 'received', corrections: [...(activePO.corrections ?? []), { reason, byName: actorName, at: new Date().toISOString(), changes }] })
+      setCorrectionAsk(null); setCorrectionReason('')
+      showToast('The rest of the order is closed; it can now be billed for what arrived')
+    }
     const canSend        = activePO.status === 'draft' && activePO.lines.length > 0 && !!activePO.vendorId && userCan(currentUser, 'manageProcurement')
     const canConfirm = activePO.status === 'sent' && userCan(currentUser, 'manageProcurement')
     const canRevertToDraft = activePO.status === 'sent' && userCan(currentUser, 'purchase.orders.revert')
@@ -217,7 +267,7 @@ export default function POFormView() {
     // button to technical_lead is a guaranteed-denied dead end that loses
     // unsaved GRN scan progress (serials/specs are local component state
     // until the receipt is validated).
-    const canReceive     = (activePO.status === 'confirmed' || activePO.status === 'partial') && hasOutstandingQty && userCan(currentUser, 'validatePurchaseReceipt')
+    const canReceive     = (activePO.status === 'confirmed' || activePO.status === 'partial') && hasOutstandingQty && !activePO.correction && userCan(currentUser, 'validatePurchaseReceipt')
     const canReturn      = (activePO.status === 'received' || activePO.status === 'partial') && receipts.some(r => r.poId === activePO.id && r.status === 'validated') && userCan(currentUser, 'manageProcurement')
     const hasBillableQty = activePO.lines.some(line => billableQtyForLine(line) > 0)
     // A paid order can be billed before the goods arrive (supplier invoiced upfront).
@@ -235,6 +285,12 @@ export default function POFormView() {
     const billsCount     = linkedBill ? 1 : 0
     const activityItems = [
       { key: `po-${activePO.id}`, date: activePO.date, title: 'Purchase order created', detail: activePO.ref },
+      ...(activePO.corrections ?? []).map((c, i) => ({
+        key: `correction-${i}`,
+        date: c.at,
+        title: `Order corrected by ${c.byName}: ${c.reason}`,
+        detail: c.changes.join(' · '),
+      })),
       ...poReceipts.map(receipt => ({
         key: `receipt-${receipt.id}`,
         date: receipt.date,
@@ -304,7 +360,9 @@ export default function POFormView() {
     // Helper: render an inline-editable cell
     const EditableCell = ({ lineId, field, value, formatter }: { lineId: string; field: 'qty' | 'unitPrice' | 'taxRate'; value: number; formatter: (v: number) => string }) => {
       const isEditing = editCell?.lineId === lineId && editCell.field === field
-      if (!canEdit) return <span className="font-mono text-xs">{formatter(value)}</span>
+      const line = activePO.lines.find(l => l.id === lineId)
+      const lockedByReceipt = correcting && field !== 'qty' && !!line && !lineRules(line).canChangePrice
+      if (!canEdit || lockedByReceipt) return <span className="font-mono text-xs" title={lockedByReceipt ? 'Received units keep their price' : undefined}>{formatter(value)}</span>
       if (isEditing) {
         return (
           <input
@@ -494,6 +552,8 @@ export default function POFormView() {
                   onClick: openBillsTab,
                 },
                 { id: 'revert', label: 'Revert to draft', hidden: !canRevertToDraft, onClick: () => revertPOToDraft(activePO.id) },
+                { id: 'correct', label: 'Correct order', hidden: !canCorrect, onClick: () => { setCorrectionReason(''); setCorrectionAsk('correct') } },
+                { id: 'close-rest', label: 'Close the rest (not coming)', hidden: !canCloseRest, onClick: () => { setCorrectionReason(''); setCorrectionAsk('close') } },
                 { id: 'return', label: 'Return to vendor', hidden: !canReturn, onClick: () => openReturnForPO() },
                 {
                   id: 'close-returned',
@@ -529,6 +589,36 @@ export default function POFormView() {
             <strong>{nextActionLabel}</strong>
           </div>
         </section>
+
+        {correcting && activePO.correction && (
+          <section className="card p-3 sm:p-4" style={{ background: 'var(--warning-bg)', borderColor: 'var(--warning)' }} aria-label="Correction in progress">
+            <p className="text-[12px] font-semibold m-0" style={{ color: 'var(--warning-text)' }}>Correcting this order — {activePO.correction.reason}</p>
+            <p className="text-[11px] text-t2 mt-1 mb-2">
+              Started by {activePO.correction.byName}. Click quantities and prices in the lines to change them, add or remove products.
+              {activePO.lines.some(l => l.qtyReceived > 0) ? ' Units already received keep their price, and a quantity cannot go below what arrived.' : ''}
+              {Number(activePO.advancePaid ?? 0) > Number(activePO.total) ? ` The advance paid (${fmtKes(Number(activePO.advancePaid))}) is now more than the order; the extra stays as supplier credit.` : ''}
+            </p>
+            <button type="button" className="btn-primary text-[11px]" onClick={finishCorrection}>Finish correction</button>
+            <p className="text-[11px] mt-2 mb-0"><button type="button" className="underline text-t2" onClick={undoCorrection}>Undo changes and stop correcting</button></p>
+          </section>
+        )}
+        {correctionAsk && (
+          <Modal title={correctionAsk === 'correct' ? `Correct ${activePO.ref}` : `Close the rest of ${activePO.ref}`} onClose={() => setCorrectionAsk(null)} width={520}>
+            <div className="space-y-3">
+              <p className="text-[12px] text-t2 m-0">
+                {correctionAsk === 'correct'
+                  ? 'You can change quantities, prices, VAT and products for anything not yet received, then finish the correction. The change and its reason are kept in the order history.'
+                  : 'The supplier will not deliver what is still open. The order is closed for what arrived, and the bill covers only that.'}
+              </p>
+              <Field label={correctionAsk === 'correct' ? 'Why is it being corrected?' : 'Why is the rest not coming?'} required>
+                <Textarea value={correctionReason} onChange={setCorrectionReason} rows={2} placeholder={correctionAsk === 'correct' ? 'Wrong prices entered' : 'Supplier out of stock'} />
+              </Field>
+              <div className="flex justify-end">
+                <button type="button" className="btn-primary" onClick={correctionAsk === 'correct' ? startCorrection : closeRest}>{correctionAsk === 'correct' ? 'Start correcting' : 'Close the rest'}</button>
+              </div>
+            </div>
+          </Modal>
+        )}
 
         <PoAdvancePanel
           po={activePO}
@@ -744,7 +834,7 @@ export default function POFormView() {
                           {l.qtyReceived}/{l.qty}
                         </span>
 
-                        {canEdit ? (
+                        {canEdit && !(correcting && !lineRules(l).canRemove) ? (
                           <button
                             type="button"
                             className="row-action-btn btn-danger"

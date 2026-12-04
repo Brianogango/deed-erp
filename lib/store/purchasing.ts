@@ -27,6 +27,9 @@ export interface PurchaseOrder {
   repairId?: string; repairRef?: string; procurementRequestId?: string
   // Refurbishment part link — receiving the order marks that part received
   refurbJobId?: string; refurbJobRef?: string; refurbPartId?: string
+  /** Set while a confirmed or part-received order is being corrected. */
+  correction?: import('@/lib/purchase/po-correction').OpenCorrection | null
+  corrections?: import('@/lib/purchase/po-correction').CorrectionRecord[]
 }
 
 // Receipt (Goods Receipt Note) — created when PO is received

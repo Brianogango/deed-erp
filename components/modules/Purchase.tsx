@@ -1,4 +1,5 @@
 'use client'
+import { lineChangeProblem } from '@/lib/purchase/po-correction'
 import { useState, useRef, useCallback, useEffect, useMemo, Suspense } from 'react'
 import { newestDocumentFirst } from '@/lib/document-order'
 import { OperationalSummary } from '@/components/erp/OperationalSummary'
@@ -587,9 +588,16 @@ function PurchaseContent() {
     if (field === 'qty'       && num <= 0) { showToast('Quantity must be greater than 0', 'error'); setEditCell(null); return }
     if (field === 'unitPrice' && num < 0)  { showToast('Price cannot be negative', 'error');        setEditCell(null); return }
     if (field === 'taxRate'   && (num < 0 || num > 100)) { showToast('Tax rate must be 0–100', 'error'); setEditCell(null); return }
+    // While a confirmed order is being corrected, received units keep their floor and price.
+    const po = purchaseOrders.find(x => x.id === poId)
+    const line = po?.lines.find(l => l.id === lineId)
+    if (po?.correction && line) {
+      const problem = lineChangeProblem(line, { [field]: num })
+      if (problem) { showToast(problem, 'error'); setEditCell(null); return }
+    }
     updatePOLine(poId, lineId, { [field]: num })
     setEditCell(null)
-  }, [updatePOLine, showToast])
+  }, [updatePOLine, showToast, purchaseOrders])
 
   // ── GRN ────────────────────────────────────────────────────────────────────
   const hydrateReceive = (draft: Receipt) => {

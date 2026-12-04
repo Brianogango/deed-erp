@@ -28,6 +28,8 @@ export const PO_EXTRA_KEYS = [
   'receiptIds', 'billId', 'approvalStatus', 'approvalRequestIds',
   'repairId', 'repairRef', 'procurementRequestId',
   'refurbJobId', 'refurbJobRef', 'refurbPartId',
+  // An open correction (reason, who, lines before) and the record of past ones.
+  'correction', 'corrections',
 ] as const
 
 export const PO_LINE_EXTRA_KEYS = ['importedSerials', 'specs'] as const
