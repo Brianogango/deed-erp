@@ -13,6 +13,7 @@ import type { ToolDefinition } from './types'
 // requiredModule / requiredPermission check below — both must pass.
 const ROLE_TOOL_ALLOWLIST: Record<UserRole, string[]> = {
   director: [
+    'read_quotation', 'analyze_document_lines',
     'search_customers', 'search_vendors', 'check_inventory', 'explain_invoice', 'track_repair',
     'check_warranty', 'summarize_sales', 'summarize_repairs', 'overdue_payments', 'procurement_summary',
     'draft_quotation', 'create_quotation', 'create_invoice', 'draft_message', 'search_documents',
@@ -20,6 +21,7 @@ const ROLE_TOOL_ALLOWLIST: Record<UserRole, string[]> = {
     'create_contact', 'create_product', 'create_purchase_order', 'run_report',
   ],
   admin_officer: [
+    'read_quotation', 'analyze_document_lines',
     'search_customers', 'search_vendors', 'check_inventory', 'explain_invoice', 'track_repair',
     'check_warranty', 'summarize_repairs', 'overdue_payments', 'draft_message', 'search_documents',
     'summarize_sales_leads', 'import_sales_inbox_leads',
@@ -27,6 +29,7 @@ const ROLE_TOOL_ALLOWLIST: Record<UserRole, string[]> = {
     'create_contact', 'create_purchase_order', 'run_report',
   ],
   finance_officer: [
+    'read_quotation', 'analyze_document_lines',
     'search_customers', 'search_vendors', 'check_inventory', 'explain_invoice',
     'summarize_sales', 'overdue_payments', 'procurement_summary',
     'draft_message', 'search_documents',
@@ -42,12 +45,14 @@ const ROLE_TOOL_ALLOWLIST: Record<UserRole, string[]> = {
     'check_inventory', 'search_documents', 'run_report',
   ],
   sales_rep: [
+    'read_quotation', 'analyze_document_lines',
     'search_customers', 'check_inventory', 'explain_invoice',
     'summarize_sales', 'draft_quotation', 'create_quotation', 'draft_message', 'search_documents',
     'summarize_sales_leads', 'import_sales_inbox_leads',
     'create_contact', 'run_report',
   ],
   technical_lead: [
+    'analyze_document_lines',
     'check_inventory', 'search_vendors', 'track_repair', 'check_warranty', 'summarize_repairs', 'search_documents',
     'create_purchase_order', 'run_report',
   ],

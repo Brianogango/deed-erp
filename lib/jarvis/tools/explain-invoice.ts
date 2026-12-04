@@ -29,7 +29,7 @@ export const explainInvoiceTool: ToolDefinition = {
       where: { invoiceNumber: { equals: invoiceNumber, mode: 'insensitive' } },
       include: {
         client: { select: { name: true, companyName: true, phone: true, email: true } },
-        items: true,
+        items: { orderBy: { sortOrder: 'asc' }, include: { product: { select: { name: true } } } },
         payments: { orderBy: { paidAt: 'desc' }, where: { isVoided: false } },
       },
     })
@@ -55,9 +55,12 @@ export const explainInvoiceTool: ToolDefinition = {
         amountPaid: invoice.amountPaid.toString(),
         balanceDue: balanceDue.toFixed(2),
         lineItems: invoice.items.map(i => ({
+          item: i.product?.name ?? i.description,
           description: i.description,
           qty: i.qty,
           unitPrice: i.unitPrice.toString(),
+          discountPct: i.discountPct.toString(),
+          taxRate: i.taxRate.toString(),
           lineTotal: i.lineTotal.toString(),
         })),
         payments: invoice.payments.map(p => ({

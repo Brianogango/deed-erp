@@ -125,6 +125,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       route('accounting.view', 'accounting', 'See accounting reports and working screens (ageing, balance sheet, bank statements…)', ['director', 'admin_officer', 'finance_officer']),
       route('accounting.chart_setup.view', 'accounting', 'See the chart of accounts setup', ['director', 'admin_officer', 'finance_officer', 'sales_rep']),
       route('accounting.ledger_repair', 'accounting', 'Run ledger repair tools (duplicate journals, bill-payment fixes, reopen a period)', ['director']),
+      route('dia.view_margin', 'accounting', 'Dia shows product cost and margin when reading quote, invoice and repair lines', ['director', 'finance_officer']),
       route('accounting.manage', 'accounting', 'Manage accounting: analytic accounts, budgets, bank statements, periods, journals', ['director', 'finance_officer']),
       route('invoices.manage', 'accounting', 'Send invoices, record their payments and supplier credits', ['director', 'admin_officer', 'finance_officer']),
       route('invoices.edit', 'accounting', 'Create and edit invoices', ['director', 'admin_officer', 'finance_officer', 'technical_lead']),

@@ -22,6 +22,8 @@ import { createContactTool } from './create-contact'
 import { createProductTool } from './create-product'
 import { createPurchaseOrderTool } from './create-purchase-order'
 import { runReportTool } from './run-report'
+import { readQuotationTool } from './read-quotation'
+import { analyzeDocumentLinesTool } from './analyze-document-lines'
 
 const REGISTRY: ToolDefinition[] = [
   searchCustomersTool,
@@ -45,6 +47,8 @@ const REGISTRY: ToolDefinition[] = [
   createProductTool,
   createPurchaseOrderTool,
   runReportTool,
+  readQuotationTool,
+  analyzeDocumentLinesTool,
 ]
 
 const BY_NAME = new Map(REGISTRY.map(t => [t.name, t]))
