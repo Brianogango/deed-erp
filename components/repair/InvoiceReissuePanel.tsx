@@ -31,6 +31,12 @@ export default function InvoiceReissuePanel({ repairId, repairRef, reissue, role
       const res = await fetch(`/api/repairs/${encodeURIComponent(repairId)}/reissue-invoice`, { method: 'POST' })
       const body = await res.json().catch(() => ({}))
       if (!res.ok) { showToast(body.error || 'The invoice could not be reissued', 'error'); return }
+      if (body.revisedInPlace) {
+        // Unpaid and untouched: the same invoice now carries the approved quote.
+        updateRepair(repairId, { invoiceReissue: body.reissue } as never)
+        showToast(`${reissue.invoiceRef} updated to the approved quote (${kes(Number(body.total))}) — no new invoice needed.`)
+        return
+      }
       // Mirror the server so a stale local copy cannot relink the old invoice.
       updateRepair(repairId, {
         invoiceReissue: body.reissue,
@@ -42,6 +48,19 @@ export default function InvoiceReissuePanel({ repairId, repairRef, reissue, role
     } finally {
       setBusy(false)
     }
+  }
+
+  if (reissue.status === 'revised') {
+    return (
+      <div className="mt-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-emerald-900" role="status">
+        <p className="m-0 text-[12px] font-black">
+          Invoice {reissue.invoiceRef} updated<span className="ml-2 font-semibold">{figures}</span>
+        </p>
+        <p className="m-0 mt-0.5 text-[11px] font-semibold leading-relaxed">
+          Nothing had been paid on it, so it now carries the approved quote under the same number — no new invoice.
+        </p>
+      </div>
+    )
   }
 
   const tone = reissue.status === 'credited'
@@ -65,7 +84,7 @@ export default function InvoiceReissuePanel({ repairId, repairRef, reissue, role
         canReissue
           ? (
             <button type="button" className="btn-primary mt-2 px-3 py-1.5 text-[11px]" onClick={run} disabled={busy}>
-              {busy ? 'Reissuing…' : `Credit ${reissue.invoiceRef} and reissue`}
+              {busy ? 'Working…' : `Update or reissue ${reissue.invoiceRef}`}
             </button>
           )
           : <p className="m-0 mt-1 text-[11px]">Finance or a director does this step.</p>

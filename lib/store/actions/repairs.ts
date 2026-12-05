@@ -25,7 +25,7 @@ import { isRepairNoCharge, isRepairBillingExempt, normalizeBillingExemptReason, 
 import { findSaleOrderForRepair, findSalesQuoteForRepair, isDiagnosisFeeOnlyLines } from '@/lib/repair/sale-order-link'
 import { saleLineFieldsForRepairQuoteLine } from '@/lib/sales/non-stock-line'
 import { reissueOnRevision, reissueAfterClientDecision, reissueBlocker } from '@/lib/repair/invoice-reissue'
-import { sync } from '../sync'
+import { flushServerSync, sync } from '../sync'
 import type { InvoiceLine, JournalEntry, Invoice } from '../finance'
 import { repairPriceChangeImpact, describeRepairPriceChange } from '@/lib/repair/document-impact'
 import { allocateDocNumberSync } from '@/lib/doc-numbers'
@@ -1763,18 +1763,42 @@ export function createRepairActions(store: StoreDeps): Pick<AppState, 'createOut
         const soFrozenForReissue = reissueDecided?.status === 'pending'
         if (reissueDecided !== foundRepair.invoiceReissue) {
           store.setRepairs(p => p.map(r => r.id === repairId ? { ...r, invoiceReissue: reissueDecided } : r))
-          if (reissueDecided?.status === 'pending') {
-            store.notifyUsers({
-              recipientRoles: ['finance_officer', 'director'],
-              recipients: userIdsWithRoles(store.users, ['finance_officer', 'director'], store.currentUserId),
-              type: 'repair',
-              title: `Reissue invoice ${reissueDecided.invoiceRef} — ${repair.ref}`,
-              body: `The client approved a revised quote (KES ${reissueDecided.previousTotal.toLocaleString('en-KE')} → ${reissueDecided.revisedTotal.toLocaleString('en-KE')}). Credit ${reissueDecided.invoiceRef} and reissue from the repair before it is released.`,
-              module: 'repair', path: `?id=${repair.id}`, icon: '🧾',
-              entityKey: `repair:${repair.id}:invoice_reissue:${reissueDecided.invoiceId}`,
-              excludeUserId: store.currentUserId,
-            })
+        }
+
+        // An untouched booked invoice (unpaid, no credit note, not sent to KRA)
+        // is updated to the approved quote under the same number; otherwise
+        // Finance credits it and reissues.
+        const reviseOrAskFinance = async () => {
+          if (!soFrozenForReissue || !reissueDecided) return
+          try {
+            // The approval is queued for saving after the next render; send it first.
+            const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+            await pause(300)
+            await flushServerSync()
+            await pause(800)
+            await flushServerSync()
+            const res = await fetch(`/api/repairs/${repairId}/revise-invoice`, { method: 'POST' })
+            const out = res.ok ? await res.json() : null
+            if (out?.revisedInPlace) {
+              const revised = { ...reissueDecided, status: 'revised' as const, revisedTotal: out.total, revisedAt: now() }
+              store.repairsRef.current = store.repairsRef.current.map(r => r.id === repairId ? { ...r, invoiceReissue: revised } : r)
+              store.setRepairs(p => p.map(r => r.id === repairId ? { ...r, invoiceReissue: revised } : r))
+              store.showToast(`${out.invoiceNumber} updated to the approved quote (KES ${Number(out.total).toLocaleString('en-KE')})`, 'success')
+              return
+            }
+          } catch (err) {
+            console.error('[approveRepairQuote] invoice not revised in place:', err)
           }
+          store.notifyUsers({
+            recipientRoles: ['finance_officer', 'director'],
+            recipients: userIdsWithRoles(store.users, ['finance_officer', 'director'], store.currentUserId),
+            type: 'repair',
+            title: `Reissue invoice ${reissueDecided.invoiceRef} — ${repair.ref}`,
+            body: `The client approved a revised quote (KES ${reissueDecided.previousTotal.toLocaleString('en-KE')} → ${reissueDecided.revisedTotal.toLocaleString('en-KE')}). Credit ${reissueDecided.invoiceRef} and reissue from the repair before it is released.`,
+            module: 'repair', path: `?id=${repair.id}`, icon: '🧾',
+            entityKey: `repair:${repair.id}:invoice_reissue:${reissueDecided.invoiceId}`,
+            excludeUserId: store.currentUserId,
+          })
         }
         
         if (!approved) {
@@ -1984,6 +2008,7 @@ export function createRepairActions(store: StoreDeps): Pick<AppState, 'createOut
               return next
             })
           }
+          void reviseOrAskFinance()
           return
         }
         
@@ -2123,6 +2148,7 @@ export function createRepairActions(store: StoreDeps): Pick<AppState, 'createOut
   
         store.addAuditLog('approve_quote', repairId, `Quote approved → ${soRef}; invoice deferred until repair is Ready`)
         store.showToast(`Quote approved — ${soRef} confirmed. Invoice will be created after QC when the repair is Ready.`)
+        void reviseOrAskFinance()
       },
 
     startRepair: (repairId) => {

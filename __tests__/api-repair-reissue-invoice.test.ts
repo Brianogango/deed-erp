@@ -13,6 +13,8 @@ const h = vi.hoisted(() => ({
   loadAppState: vi.fn(),
   loadAppStateForWrite: vi.fn(),
   saveStoreKeys: vi.fn(),
+  revise: vi.fn(),
+  markRevised: vi.fn(),
 }))
 
 vi.mock('@/lib/prisma', () => ({ default: h.prisma }))
@@ -34,6 +36,7 @@ vi.mock('@/lib/server-store', () => ({
   withAppStateKeyLock: async (_k: string, fn: () => Promise<unknown>) => fn(),
 }))
 vi.mock('@/lib/documents-broadcast.server', () => ({ refreshInvoicesBlob: vi.fn(), refreshSaleOrdersBlob: vi.fn() }))
+vi.mock('@/lib/repair/revise-invoice-in-place.server', () => ({ reviseRepairInvoiceInPlace: h.revise, markRepairInvoiceRevised: h.markRevised }))
 vi.mock('@/lib/finance-audit', () => ({ writeFinancialAudit: vi.fn().mockResolvedValue(undefined) }))
 
 import { POST } from '@/app/api/repairs/[id]/reissue-invoice/route'
@@ -58,6 +61,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   saved = {}
   h.requireRole.mockResolvedValue({ id: 'u-fin', name: 'Faith', role: 'finance_officer' })
+  h.revise.mockResolvedValue({ ok: false, reason: 'payments have been recorded on it' })
   h.loadAppState.mockResolvedValue({ deed_repairs_v2: [repair()] })
   h.loadAppStateForWrite.mockImplementation(async (keys: string[]) => keys.includes('deed_repairs_v2') ? { deed_repairs_v2: [repair()] } : { deed_customerCredits: [] })
   h.saveStoreKeys.mockImplementation(async (v: Record<string, string>) => { Object.assign(saved, v) })
@@ -103,5 +107,15 @@ describe('Finance reissuing a re-quoted repair invoice', () => {
   it('is Finance and directors only', async () => {
     h.requireRole.mockRejectedValue(Object.assign(new Error('Forbidden'), { status: 403 }))
     expect((await call()).status).toBe(403)
+  })
+
+  it('updates an unpaid, untouched invoice in place instead of crediting it', async () => {
+    h.revise.mockResolvedValue({ ok: true, invoiceId: INV, invoiceNumber: 'INV/2026/0042', previousTotal: 11600, total: 14500, lines: [] })
+    h.markRevised.mockResolvedValue({ status: 'revised', invoiceId: INV, invoiceRef: 'INV/2026/0042' })
+    const res = await call()
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ revisedInPlace: true, invoiceRef: 'INV/2026/0042', reissue: { status: 'revised' } })
+    expect(h.createCreditNote).not.toHaveBeenCalled()
+    expect(h.markRevised).toHaveBeenCalledWith('rep-1', expect.objectContaining({ invoiceId: INV }))
   })
 })

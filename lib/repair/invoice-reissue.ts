@@ -22,7 +22,12 @@
  * Pure, so the rules can be tested on their own.
  */
 
-export type InvoiceReissueStatus = 'awaiting_client' | 'pending' | 'credited' | 'dropped'
+/**
+ * revised: the invoice had nothing paid on it and had not gone to KRA, so it
+ * was updated in place to the approved quote (same number, ledger entry
+ * reversed and booked again) instead of being credited and replaced.
+ */
+export type InvoiceReissueStatus = 'awaiting_client' | 'pending' | 'credited' | 'dropped' | 'revised'
 
 export type InvoiceReissue = {
   status: InvoiceReissueStatus
@@ -33,6 +38,8 @@ export type InvoiceReissue = {
   raisedAt: string
   approvedAt?: string
   droppedAt?: string
+  /** Booked but untouched: updated in place under the same number. */
+  revisedAt?: string
   creditNoteRef?: string
   creditedAt?: string
   creditedBy?: string
@@ -40,6 +47,42 @@ export type InvoiceReissue = {
   customerCredit?: number
 }
 
+
+/**
+ * Whether a posted repair invoice may be updated in place when the client
+ * approves a revised quote, instead of being credited and replaced by a new
+ * invoice. Null when it may; otherwise why not.
+ *
+ * Nothing has been paid or credited on it, it has not been sent to KRA, and
+ * its period is open: the posting is reversed and booked again under the same
+ * number, which is what resetting an unpaid invoice to draft and confirming it
+ * again does. Anything else keeps the credit-and-reissue route, because money
+ * or a tax record already depends on the invoice as it stands.
+ */
+export function revisableInPlaceProblem(input: {
+  amountPaid: number
+  livePayments: number
+  creditNotes: number
+  etimsSent: boolean
+  fiscalLocked: boolean
+  isCustomerInvoice: boolean
+  cancelled: boolean
+}): string | null {
+  if (!input.isCustomerInvoice) return 'not a customer invoice'
+  if (input.cancelled) return 'the invoice is cancelled'
+  if (input.amountPaid > 0 || input.livePayments > 0) return 'payments have been recorded on it'
+  if (input.creditNotes > 0) return 'a credit note has been issued against it'
+  if (input.etimsSent) return 'it has been sent to KRA (eTIMS)'
+  if (input.fiscalLocked) return 'its accounting period is closed'
+  return null
+}
+
+/** eTIMS states meaning the invoice reached KRA. */
+export function etimsWasSent(inv: { etimsTransmissionStatus?: string | null; etimsInvoiceNumber?: string | null; etimsTransmittedAt?: Date | string | null }): boolean {
+  if (inv.etimsInvoiceNumber || inv.etimsTransmittedAt) return true
+  const s = String(inv.etimsTransmissionStatus ?? '').toLowerCase()
+  return ['transmitted', 'sent', 'success', 'accepted', 'submitted'].includes(s)
+}
 
 /** Store-side invoice states that can still be rewritten in place. */
 function isInvoiceEditableInPlace(status: unknown): boolean {
@@ -94,7 +137,7 @@ export function reissueBlocker(reissue: InvoiceReissue | null | undefined): stri
     return `The revised quote is waiting for the client. ${reissue.invoiceRef || 'The invoice'} stays as it is until they approve.`
   }
   if (reissue.status === 'pending') {
-    return `Finance must credit ${reissue.invoiceRef || 'the old invoice'} and reissue it from the approved quote before this repair is billed or released.`
+    return `Finance must bring ${reissue.invoiceRef || 'the old invoice'} up to the approved quote (updated in place if nothing was paid, otherwise credited and reissued) before this repair is billed or released.`
   }
   return null
 }

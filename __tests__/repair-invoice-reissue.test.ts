@@ -43,7 +43,7 @@ describe('the client answers', () => {
 
   it('blocks billing and release until Finance has reissued', () => {
     expect(reissueBlocker(waiting)).toContain('waiting for the client')
-    expect(reissueBlocker(reissueAfterClientDecision(waiting, true, 'x'))).toContain('Finance must credit INV/2026/0042')
+    expect(reissueBlocker(reissueAfterClientDecision(waiting, true, 'x'))).toContain('Finance must bring INV/2026/0042 up to the approved quote')
     expect(reissueBlocker({ ...waiting, status: 'credited' } as InvoiceReissue)).toBeNull()
   })
 })
