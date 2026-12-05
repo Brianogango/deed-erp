@@ -693,7 +693,7 @@ export interface AppState {
   getMonthlyMovements: (productId: string) => { opening: number; purchases: number; sales: number; usage: number; closing: number }
 
   // Stock adjustments
-  createAdjustment: (productId: string, productName: string, type: 'add' | 'subtract', qty: number, reason: AdjReason, notes: string) => StockAdjustment
+  createAdjustment: (productId: string, productName: string, type: 'add' | 'subtract', qty: number, reason: AdjReason, notes: string, location?: LocationId) => StockAdjustment
   approveAdjustment: (adjId: string, approved: boolean) => void | Promise<void>
   
   // Stock Reservations

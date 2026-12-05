@@ -10,6 +10,7 @@ import { getNextDocNumber } from '@/lib/doc-ref-counter'
 import { findExistingContact } from '@/lib/contact-prisma'
 import { isUUID } from '@/lib/utils'
 import { findRepairByPortalRef } from '@/lib/repair-ref'
+import { invoiceRevisableInPlace } from '@/lib/repair/revise-invoice-in-place.server'
 import { invoiceReachedLedger, reissueAfterClientDecision, type InvoiceReissue } from '@/lib/repair/invoice-reissue'
 import { publishNotificationEvent } from '@/lib/notifications/service'
 import { cleanPortalText, clientIp, guardPortalRoute } from '@/lib/portal/portal-guard.server'
@@ -131,12 +132,18 @@ async function handlePOST(
         select: { id: true, invoiceNumber: true, totalAmount: true, postingStatus: true, postedJournalEntryId: true },
       }).catch(() => null)
     : null
-  const priorInvoiceLocked = invoiceReachedLedger(priorInvoice)
+  // A booked invoice that nothing has touched yet (unpaid, no credit note,
+  // not sent to KRA, period open) is updated in place below under the same
+  // number; only one that has moved on goes to Finance to credit and reissue.
+  const priorInvoiceBooked = invoiceReachedLedger(priorInvoice)
+  const priorInvoiceLocked = priorInvoiceBooked && (await invoiceRevisableInPlace(priorInvoice!.id)) !== null
   let reissueRaised: InvoiceReissue | null = null
   if (targetRepair.invoiceReissue?.status === 'awaiting_client' && approved && !priorInvoiceLocked) {
     // The invoice never reached the ledger, so the approval below updates it
     // in place — there is nothing for Finance to reissue.
-    targetRepair.invoiceReissue = { ...targetRepair.invoiceReissue, status: 'dropped', droppedAt: date }
+    targetRepair.invoiceReissue = priorInvoiceBooked
+      ? { ...targetRepair.invoiceReissue, status: 'revised', revisedAt: date }
+      : { ...targetRepair.invoiceReissue, status: 'dropped', droppedAt: date }
   } else if (targetRepair.invoiceReissue?.status === 'awaiting_client') {
     targetRepair.invoiceReissue = reissueAfterClientDecision(targetRepair.invoiceReissue, approved, date)
     if (approved && targetRepair.invoiceReissue?.status === 'pending') reissueRaised = targetRepair.invoiceReissue
@@ -245,6 +252,7 @@ async function handlePOST(
             where: { id: invoice.id },
             data: {
               saleOrderId: saleOrder.id, status: 'approved' as any,
+              lockVersion: { increment: 1 },
               subtotal: approvedSubtotal, taxAmount: approvedTax, totalAmount: approvedTotal,
               // Explicitly keep amountPaid — never reset on re-approval.
               amountPaid: preservedAmountPaid,

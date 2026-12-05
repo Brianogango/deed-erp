@@ -1686,7 +1686,7 @@ export function createInventoryActions(store: StoreDeps): Pick<AppState, 'addHol
       },
 
     // ── Stock Adjustments ─────────────────────────────────────────────────────
-    createAdjustment: (productId, productName, type, qty, reason, notes) => {
+    createAdjustment: (productId, productName, type, qty, reason, notes, location) => {
         if (!canManageInventoryControl(store.currentUser())) { store.showToast('Only inventory-controlled roles can request adjustments', 'error'); throw new Error('Unauthorized adjustment request') }
         const prod = store.prodRef.current.find(x => x.id === productId)
         const resolved = prod ? resolveProductAccounts(prod) : null
@@ -1704,6 +1704,7 @@ export function createInventoryActions(store: StoreDeps): Pick<AppState, 'addHol
           // A stand-in number until the server's arrives a moment later (it
           // used to be counted per browser, so ADJ/0001 repeated).
           id: uid(), ref: allocateDocNumberSync('ADJ'), productId, productName, type, qty, reason, notes,
+          ...(location && location !== 'warehouse' ? { location } : {}),
           inventoryAccountCode: resolved?.inventoryAccountCode,
           varianceAccountCode,
           writeOffAccountCode,
@@ -1742,7 +1743,7 @@ export function createInventoryActions(store: StoreDeps): Pick<AppState, 'addHol
                   type: adj.type,
                   qty: adj.qty,
                   reason: adj.reason,
-                  location: 'warehouse',
+                  location: adj.location ?? 'warehouse',
                   unitCost: prod.costPrice || 0,
                 }),
               })

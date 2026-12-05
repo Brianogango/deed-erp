@@ -31,6 +31,7 @@ import ComputerAidCustodyPanel from '@/components/inventory/ComputerAidCustodyPa
 import VendorStockPanel from '@/components/inventory/VendorStockPanel'
 import StockCheckoutPanel from '@/components/inventory/StockCheckoutPanel'
 import PartsRequestsPanel from '@/components/inventory/PartsRequestsPanel'
+import StockTakePanel from '@/components/inventory/StockTakePanel'
 import { canValidatePurchaseReceipt, canReleaseHeldSerial, canArchiveProduct } from '@/lib/inventory/permissions'
 import { MoveSerialProductModal } from '@/components/inventory/MoveSerialProductModal'
 import { HarvestPartsModal } from '@/components/refurbishment/HarvestPartsModal'
@@ -302,11 +303,6 @@ function InventoryContent() {
   }>({ productId: '', productName: '', type: '', qty: '', reason: '', notes: '' })
   const [adjSearch, setAdjSearch] = useState('')
   const [adjRemoteHits, setAdjRemoteHits] = useState<Product[]>([])
-
-  // Stock take (cycle count) state
-  const [stockTakeLines, setStockTakeLines] = useState<{ productId: string; productName: string; systemQty: number; countedQty: string }[]>([])
-  const [stockTakeStarted, setStockTakeStarted] = useState(false)
-  const [stockTakeFilter, setStockTakeFilter] = useState('all')
 
   // Product label print state
   const [labelProduct, setLabelProduct] = useState<Product | null>(null)
@@ -3322,136 +3318,7 @@ function InventoryContent() {
         )
       })()}
 
-      {tab === 'stock_take' && (() => {
-        const stockableProds = products.filter(p => {
-          if (!p.isActive) return false
-          return isStockTracked(inferTrackingMethod({
-            trackingMethod: p.trackingMethod,
-            category: p.category,
-            requiresSerial: p.requiresSerial,
-            unit: p.unit,
-          }))
-        })
-        const variances = stockTakeLines.filter(l => l.countedQty !== '' && Number(l.countedQty) !== l.systemQty)
-        const initTake = () => {
-          setStockTakeLines(stockableProds.map(p => ({ productId: p.id, productName: p.name, systemQty: p.stockQty, countedQty: '' })))
-          setStockTakeStarted(true)
-        }
-        const submitVariances = () => {
-          if (variances.length === 0) { showToast('No variances to submit', 'error'); return }
-          for (const v of variances) {
-            const diff = Number(v.countedQty) - v.systemQty
-            createAdjustment(v.productId, v.productName, diff > 0 ? 'add' : 'subtract', Math.abs(diff), 'count_correction', `Stock take variance — system: ${v.systemQty}, counted: ${v.countedQty}`)
-          }
-          showToast(`${variances.length} adjustment${variances.length !== 1 ? 's' : ''} submitted for approval`, 'success')
-          setStockTakeStarted(false)
-          setStockTakeLines([])
-        }
-        const displayLines = stockTakeFilter === 'variance'
-          ? stockTakeLines.filter(l => l.countedQty !== '' && Number(l.countedQty) !== l.systemQty)
-          : stockTakeFilter === 'pending' ? stockTakeLines.filter(l => l.countedQty === '')
-          : stockTakeLines
-        return (
-          <div className="card p-4 sm:p-6">
-            <div className="flex items-center justify-between mb-5">
-              <div>
-                <h2 className="text-sm font-bold text-[var(--text-1)]">Cycle Count / Stock Take</h2>
-                <p className="text-xs text-[var(--text-3)] mt-0.5">Compare physical counts against system quantities</p>
-              </div>
-              {!stockTakeStarted
-                ? <button className="btn-primary" onClick={initTake}>Start Stock Take</button>
-                : (
-                  <div className="flex gap-2">
-                    <button className="btn-secondary" onClick={() => { setStockTakeStarted(false); setStockTakeLines([]) }}>Discard</button>
-                    <button className="btn-primary" style={{ background: 'var(--success)' }} disabled={variances.length === 0} onClick={submitVariances}>
-                      Submit {variances.length > 0 ? `${variances.length} Variance${variances.length !== 1 ? 's' : ''}` : 'Variances'}
-                    </button>
-                  </div>
-                )
-              }
-            </div>
-            {!stockTakeStarted ? (
-              <div className="py-12 text-center">
-                <p className="text-[var(--text-3)] text-sm mb-2">No active stock take</p>
-                <p className="text-[var(--text-4)] text-xs">Click "Start Stock Take" to begin counting {stockableProds.length} stockable products</p>
-              </div>
-            ) : (
-              <>
-                <div className="flex items-center gap-3 mb-4">
-                  <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 flex-1">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                    <span className="text-[11px] font-bold text-emerald-700">{stockTakeLines.filter(l => l.countedQty !== '').length}/{stockTakeLines.length} counted</span>
-                    {variances.length > 0 && <span className="ml-2 text-[11px] font-bold text-amber-600">· {variances.length} variance{variances.length !== 1 ? 's' : ''}</span>}
-                  </div>
-                  <select aria-label="Filter stock take products" className="form-select text-xs w-36" value={stockTakeFilter} onChange={e => setStockTakeFilter(e.target.value)}>
-                    <option value="all">All Products</option>
-                    <option value="pending">Not Counted</option>
-                    <option value="variance">Variances Only</option>
-                  </select>
-                </div>
-                <DataTable
-                  tableId="inventory-stock-take"
-                  columns={[
-                    {
-                      key: 'product', label: 'Product', priority: 1, width: '1.5fr',
-                      render: line => <span className="font-medium text-sm">{line.productName}</span>,
-                      exportValue: line => line.productName,
-                    },
-                    {
-                      key: 'systemQty', label: 'System qty', priority: 1, width: '120px', align: 'right',
-                      render: line => <span className="font-mono text-sm">{line.systemQty}</span>,
-                      exportValue: line => line.systemQty,
-                    },
-                    {
-                      key: 'countedQty', label: 'Counted qty', priority: 1, width: '140px', align: 'right',
-                      render: line => (
-                        <input
-                          aria-label={`Counted quantity for ${line.productName}`}
-                          type="number" min="0"
-                          className="form-input w-24 text-center text-sm ml-auto"
-                          placeholder="Count..."
-                          value={line.countedQty}
-                          onChange={e => setStockTakeLines(prev => prev.map(l =>
-                            l.productId !== line.productId ? l : { ...l, countedQty: e.target.value }
-                          ))}
-                        />
-                      ),
-                      exportValue: line => line.countedQty === '' ? '' : Number(line.countedQty),
-                    },
-                    {
-                      key: 'variance', label: 'Variance', priority: 1, width: '100px', align: 'right',
-                      render: line => {
-                        const counted = line.countedQty === '' ? null : Number(line.countedQty)
-                        const variance = counted === null ? null : counted - line.systemQty
-                        const hasVariance = variance !== null && variance !== 0
-                        return (
-                          <span className={`font-bold font-mono text-sm ${hasVariance ? (variance! > 0 ? 'text-emerald-600' : 'text-red-600') : 'text-[var(--text-4)]'}`}>
-                            {variance === null ? '—' : variance > 0 ? `+${variance}` : variance}
-                          </span>
-                        )
-                      },
-                      exportValue: line => {
-                        if (line.countedQty === '') return ''
-                        return Number(line.countedQty) - line.systemQty
-                      },
-                    },
-                  ]}
-                  rows={displayLines}
-                  rowKey={line => line.productId}
-                  hideSearch
-                  emptyMessage="No products match this filter"
-                  rowClassName={line => {
-                    const counted = line.countedQty === '' ? null : Number(line.countedQty)
-                    const variance = counted === null ? null : counted - line.systemQty
-                    return variance !== null && variance !== 0 ? 'bg-amber-50/60' : ''
-                  }}
-                  perPage={50}
-                />
-              </>
-            )}
-          </div>
-        )
-      })()}
+      {tab === 'stock_take' && <StockTakePanel />}
 
       {(tab === 'reports' || tab === 'movements') && (
         <div className="flex flex-col gap-4">

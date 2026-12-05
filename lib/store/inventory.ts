@@ -341,6 +341,8 @@ export interface StockAdjustment {
   productId: string; productName: string
   type: 'add' | 'subtract'
   qty: number; reason: AdjReason; notes: string
+  /** Where the stock is corrected (a stock take at the Shop corrects the Shop). Warehouse when not given. */
+  location?: LocationId
   status: AdjStatus
   inventoryAccountCode?: string
   varianceAccountCode?: string

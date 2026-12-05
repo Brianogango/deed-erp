@@ -8,6 +8,7 @@ import { refreshInvoicesBlob, refreshSaleOrdersBlob } from '@/lib/documents-broa
 import { calcSaleOrderTotalsFromPersistedLines } from '@/lib/sales/line-calc'
 import { writeFinancialAudit } from '@/lib/finance-audit'
 import { isUUID } from '@/lib/utils'
+import { markRepairInvoiceRevised, reviseRepairInvoiceInPlace } from '@/lib/repair/revise-invoice-in-place.server'
 import {
   approvedQuoteOrderItems,
   fullCreditLines,
@@ -49,6 +50,16 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
       ? await prisma.invoice.findUnique({ where: { id: reissue.invoiceId }, include: { items: true, client: true } })
       : null
     if (!invoice) return NextResponse.json({ error: `Invoice ${reissue.invoiceRef} was not found` }, { status: 404 })
+
+    // Nothing has touched it yet (unpaid, no credit note, not sent to KRA,
+    // period open): update it under the same number instead of replacing it.
+    if (invoiceReachedLedger(invoice)) {
+      const revised = await reviseRepairInvoiceInPlace({ repair, invoiceId: invoice.id, actorId: actor.id, actorName: (actor as any).name ?? 'Finance' })
+      if (revised.ok) {
+        const written = await markRepairInvoiceRevised(id, revised)
+        return NextResponse.json({ ok: true, revisedInPlace: true, reissue: written, invoiceId: revised.invoiceId, invoiceRef: revised.invoiceNumber, total: revised.total })
+      }
+    }
 
     // 1. Take the old invoice off the books.
     let credit: { ref: string; customerCredit: number } = { ref: '', customerCredit: 0 }

@@ -6,6 +6,7 @@ const h = vi.hoisted(() => ({
   loadAppState: vi.fn(),
   saveStoreKeys: vi.fn(),
   publish: vi.fn(),
+  revisable: vi.fn(),
   prisma: {
     client: { findFirst: vi.fn(), create: vi.fn() },
     user: { findFirst: vi.fn() },
@@ -26,6 +27,7 @@ vi.mock('@/lib/prisma', () => ({ default: h.prisma }))
 vi.mock('@/lib/doc-ref-counter', () => ({ getNextDocNumber: vi.fn().mockResolvedValue('X/1') }))
 vi.mock('@/lib/portal-repairs', () => ({ approvalDecisions: new Map() }))
 vi.mock('@/lib/contact-prisma', () => ({ findExistingContact: vi.fn().mockResolvedValue({ id: 'c-1' }) }))
+vi.mock('@/lib/repair/revise-invoice-in-place.server', () => ({ invoiceRevisableInPlace: h.revisable }))
 vi.mock('@/lib/notifications/service', () => ({ publishNotificationEvent: h.publish }))
 
 import { POST } from '@/app/api/portal/repair/[ref]/approve/route'
@@ -52,6 +54,7 @@ beforeEach(() => {
   h.prisma.user.findFirst.mockResolvedValue({ id: 'sys' })
   h.publish.mockResolvedValue(undefined)
   h.saveStoreKeys.mockResolvedValue(undefined)
+  h.revisable.mockResolvedValue('payments have been recorded on it')
 })
 
 const withRepair = (over: Record<string, unknown>) => h.loadAppState.mockResolvedValue({
@@ -103,6 +106,20 @@ describe('a client approving a revised quote on an invoiced job', () => {
     h.prisma.invoice.findUnique.mockResolvedValue({ id: INV, invoiceNumber: 'INV/2026/0042', totalAmount: 10000, postingStatus: 'posted', postedJournalEntryId: 'j-1' })
     await approve(false)
     expect(savedRepair().invoiceReissue).toMatchObject({ status: 'dropped' })
+    expect(h.publish).not.toHaveBeenCalled()
+  })
+
+  it('updates a booked but untouched invoice under the same number instead of reissuing', async () => {
+    withRepair({ invoiceReissue: { status: 'awaiting_client', invoiceId: INV, invoiceRef: 'INV/2026/0042', previousTotal: 10000, revisedTotal: 13000, raisedAt: '2026-09-29' } })
+    h.revisable.mockResolvedValue(null)
+    h.prisma.invoice.findUnique.mockResolvedValue({ id: INV, invoiceNumber: 'INV/2026/0042', totalAmount: 10000, postingStatus: 'posted', postedJournalEntryId: 'j-1', amountPaid: 0 })
+    h.prisma.saleOrder.create.mockResolvedValue({ id: 'so-1', orderNumber: 'SO/1' })
+    h.prisma.invoice.update.mockResolvedValue({ id: INV, invoiceNumber: 'INV/2026/0042', totalAmount: 13000 })
+    await approve(true)
+    expect(h.prisma.invoice.update).toHaveBeenCalled()
+    expect(h.prisma.invoice.create).not.toHaveBeenCalled()
+    expect(savedRepair().invoiceReissue).toMatchObject({ status: 'revised' })
+    expect(savedRepair().invoiceId).toBe(INV)
     expect(h.publish).not.toHaveBeenCalled()
   })
 })

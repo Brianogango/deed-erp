@@ -238,7 +238,7 @@ export function ScanInputRow({
               ;(inputRef as React.MutableRefObject<HTMLInputElement | null>).current = el
             }
           }}
-          className={`form-input flex-1 ${mono ? 'font-mono text-sm' : ''}`}
+          className={`form-input flex-1 min-w-0 ${mono ? 'font-mono text-sm' : ''}`}
           placeholder={placeholder}
           value={value}
           disabled={disabled}
